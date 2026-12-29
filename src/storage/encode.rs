@@ -4,6 +4,25 @@ use super::*;
 
 fn describe(xs: &[i64], delta: bool) -> (Header, (i64, i64)) {
     let first = xs[0];
+    // Validate regular clocks in a single vectorizable pass. Comparing
+    // endpoints alone would miss resets or reversals inside a block.
+    if delta && xs.len() == BLOCK && first.checked_add(BLOCK as i64 - 1) == Some(xs[BLOCK - 1]) {
+        let mut mismatch = 0;
+        for (i, &v) in xs.iter().enumerate() {
+            mismatch |= v ^ first.wrapping_add(i as i64);
+        }
+        if mismatch == 0 {
+            return (
+                Header {
+                    first,
+                    base: 0,
+                    width: 1,
+                    offset: 0,
+                },
+                (first, xs[BLOCK - 1]),
+            );
+        }
+    }
     let (mut lo, mut hi) = if delta { (0, 0) } else { (first, first) };
     if delta {
         for pair in xs.windows(2) {

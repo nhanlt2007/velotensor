@@ -86,6 +86,14 @@ def worker(engine, task):
     else:
         source, dim = generate()
 
+    if BATCHED and os.getenv("VT_READER") == "parallel":
+        from velotensor import file_batches
+
+        def stream():
+            return file_batches({k: Path(os.environ["VT_DATA"])/k for k in COLUMNS})
+    else:
+        stream = batches
+
     def load():
         if not BATCHED:
             return build(source)
@@ -96,10 +104,10 @@ def worker(engine, task):
             if os.getenv("VT_READER") == "native":
                 paths = {k: Path(os.environ["VT_DATA"])/k for k in COLUMNS}
                 return lib.DataFrame.from_files(paths, **opts)
-            return lib.DataFrame.from_batches(batches(), **opts)
+            return lib.DataFrame.from_batches(stream(), **opts)
         # Fill final int64 columns directly, avoiding concatenation and double buffering.
         arrays = {k: np.empty(N, dtype=np.int64) for k in COLUMNS}
-        for i, batch in enumerate(batches()):
+        for i, batch in enumerate(stream()):
             for k, x in batch.items():
                 arrays[k][i*BATCH:i*BATCH+len(x)] = x
         return build(arrays)

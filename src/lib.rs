@@ -131,6 +131,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(storage::frame_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(storage::arena::read_columns, module)?)?;
     module.add_class::<storage::Column>()?;
+    module.add_class::<storage::reader::FileBatches>()?;
     module.add_function(wrap_pyfunction!(storage::extend_batch, module)?)?;
     module.add_class::<storage::ColumnBuilder>()?;
     module.add_function(wrap_pyfunction!(storage::join_columns, module)?)?;

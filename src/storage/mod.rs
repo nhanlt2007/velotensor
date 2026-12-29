@@ -2,6 +2,7 @@
 pub mod arena;
 mod encode;
 mod ops;
+pub mod reader;
 mod selection;
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 pub use ops::join_columns;
@@ -359,15 +360,33 @@ impl ColumnBuilder {
 }
 
 #[pyfunction]
-pub fn extend_batch(
+#[pyo3(signature=(columns, inputs, iterator=None, end=None))]
+pub fn extend_batch<'py>(
     mut columns: Vec<PyRefMut<'_, ColumnBuilder>>,
-    inputs: Vec<PyReadonlyArray1<'_, i64>>,
-) -> PyResult<()> {
+    inputs: Bound<'py, pyo3::types::PyList>,
+    iterator: Option<Bound<'py, pyo3::types::PyIterator>>,
+    end: Option<Py<PyAny>>,
+) -> PyResult<Option<Py<PyAny>>> {
     if columns.len() != inputs.len() {
         return Err(PyValueError::new_err("batch schema changed"));
     }
+    use numpy::PyArrayMethods;
+    let guards = inputs
+        .iter()
+        .map(|v| {
+            let array = v.cast_into::<PyArray1<i64>>()?;
+            array
+                .try_readonly()
+                .map_err(|_| PyValueError::new_err("input is already borrowed"))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    // Only the prefetch path consumes the private staging list. A retained
+    // producer array must be fully encoded before the next call into Python.
+    if iterator.is_some() {
+        inputs.del_slice(0, inputs.len())?;
+    }
     let mut work = Vec::with_capacity(columns.len());
-    for (column, input) in columns.iter_mut().zip(&inputs) {
+    for (column, input) in columns.iter_mut().zip(&guards) {
         let ColumnBuilder(state) = &mut **column;
         let b = state
             .as_mut()
@@ -378,12 +397,39 @@ pub fn extend_batch(
         work.push((b, xs));
     }
     let rows = work.first().map_or(0, |(_, x)| x.len());
-    if rows >= 16384 && work.len() > 1 {
+    let parallel = rows >= 16384 && work.len() > 1;
+    let prefetch = iterator.is_some();
+    let mut iterator = iterator;
+    let next = || match iterator.as_mut().and_then(Iterator::next) {
+        Some(item) => item.map(|value| Some(value.unbind())),
+        None => Ok(end),
+    };
+    let exclusive = prefetch
+        && guards.iter().all(|a| {
+            a.get_refcnt() == 1
+                && a.is_exact_instance_of::<PyArray1<i64>>()
+                && a.getattr("flags")
+                    .and_then(|f| f.getattr("owndata"))
+                    .and_then(|v| v.is_truthy())
+                    .unwrap_or(false)
+        });
+    if rows >= 16384 && exclusive {
+        // Only Rust slices cross threads. Finish every task before dropping
+        // the NumPy guards, even if the generator raises an exception.
+        return rayon::in_place_scope(|scope| {
+            for (builder, data) in work {
+                scope.spawn(move |_| builder.extend(data));
+            }
+            next()
+        });
+    }
+    if parallel {
         work.into_par_iter().for_each(|(b, x)| b.extend(x));
     } else {
         for (b, x) in work {
             b.extend(x)
         }
     }
-    Ok(())
+    drop(guards);
+    next()
 }

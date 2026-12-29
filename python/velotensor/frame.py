@@ -1,8 +1,10 @@
 """Compressed integer frames with explicit NumPy materialization."""
 import operator
+import sys
+import weakref
 import numpy as np
 
-from ._core import Column, ColumnBuilder, join_columns, filter_columns, frame_bytes, extend_batch, read_columns
+from ._core import FileBatches, Column, ColumnBuilder, join_columns, filter_columns, frame_bytes, extend_batch, read_columns
 
 
 def _validated(data, encoding):
@@ -30,6 +32,11 @@ def _validated(data, encoding):
 
 def _column(data, encoding):
     return Column(_validated(data, encoding), encoding == "delta")
+
+
+def file_batches(paths):
+    """Iterate ordered NumPy batches from equal-length native int64 files."""
+    return FileBatches(list(paths.items()))
 
 
 class Series:
@@ -110,8 +117,21 @@ class DataFrame:
         rows_hint = operator.index(rows_hint)
         if rows_hint < 0:
             raise ValueError("rows_hint must be nonnegative")
+        if isinstance(batches, FileBatches):
+            names = batches.names
+            if encodings.keys() - set(names):
+                raise KeyError("encoding specified for unknown column")
+            if any(v not in ("packed", "delta") for v in encodings.values()):
+                raise ValueError("unknown encoding")
+            cols = batches.compress([encodings.get(k) == "delta" for k in names], rows_hint)
+            return cls._from_cols(dict(zip(names, cols, strict=True)))
         builders = None
-        for batch in batches:
+        prefetch = (sys.implementation.name == "cpython"
+                    and getattr(sys, "_is_gil_enabled", lambda: True)())
+        iterator = iter(batches)
+        end = object()
+        batch = next(iterator, end)
+        while batch is not end:
             if builders is None:
                 if encodings.keys() - batch.keys():
                     raise KeyError("encoding specified for unknown column")
@@ -128,7 +148,20 @@ class DataFrame:
                     raise ValueError("different column lengths")
                 length = len(x)
                 inputs.append(x)
-            extend_batch(list(builders.values()), inputs)
+            # Drop mapping references before probing ownership. Never advance a
+            # producer while it can still overwrite a borrowed batch.
+            del batch
+            if inputs:
+                del x
+            if (prefetch and length and length >= 16384
+                    and all(type(a) is np.ndarray and a.flags.owndata
+                            and weakref.getweakrefcount(a) == 0
+                            for a in inputs)):
+                batch = extend_batch(list(builders.values()), inputs, iterator, end)
+            else:
+                extend_batch(list(builders.values()), inputs)
+                del inputs
+                batch = next(iterator, end)
         return cls._from_cols({k: b.finish() for k, b in (builders or {}).items()})
 
     @classmethod

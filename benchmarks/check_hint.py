@@ -1,4 +1,4 @@
-"""Compare stream allocation with and without a known row count."""
+"""Sequential NumPy controls for all engines, plus direct file-reader controls."""
 import json
 import os
 from pathlib import Path
@@ -21,10 +21,16 @@ def main():
             source[k].tofile(Path(directory) / k)
         dim["rate"].tofile(Path(directory) / "rate")
         del source, dim
-        for name, disabled in (("unknown", "1"), ("known", "0")):
-            env = dict(os.environ, VT_DATA=directory, VT_REPS="100", VT_NO_HINT=disabled)
+        for name, engine, reader, disabled in (
+                ("pandas", "pandas", "sequential", "1"),
+                ("polars", "polars", "sequential", "1"),
+                ("unknown", "velotensor", "sequential", "1"),
+                ("known", "velotensor", "sequential", "0"),
+                ("native", "velotensor", "native", "1"),
+                ("native_hint", "velotensor", "native", "0")):
+            env = dict(os.environ, VT_DATA=directory, VT_REPS="100", VT_NO_HINT=disabled, VT_READER=reader)
             result = json.loads(subprocess.check_output(
-                [sys.executable, frame.__file__, "velotensor", "build"], env=env))
+                [sys.executable, frame.__file__, engine, "build"], env=env))
             assert result["check"][0] == 10_000_000 and len(result["times"]) == 100
             trials[name] = result
             print(name, np.median(result["times"]), result["peak"], flush=True)

@@ -271,7 +271,7 @@ impl<'a> Kernel<'a> {
             for i in 0..head {
                 out[i] = (x[i] * scale + y[i]) / z[i].sqrt();
             }
-            const STRIPE: usize = 8192;
+            const STRIPE: usize = 4096;
             out[head..]
                 .par_chunks_mut(STRIPE)
                 .enumerate()
@@ -279,17 +279,31 @@ impl<'a> Kernel<'a> {
                     let i = head + j * STRIPE;
                     let range = i..i + s.len();
                     let (x, y, z) = (&x[range.clone()], &y[range.clone()], &z[range]);
-                    let (tiles, tail) = s.as_chunks_mut::<64>();
-                    let (xs, xt) = x.as_chunks::<64>();
-                    let (ys, yt) = y.as_chunks::<64>();
-                    let (zs, zt) = z.as_chunks::<64>();
-                    for (((dst, a), b), c) in tiles.iter_mut().zip(xs).zip(ys).zip(zs) {
-                        for k in 0..64 {
-                            dst[k] = (a[k] * scale + b[k]) / c[k].sqrt();
+                    let end = s.len() / 32 * 32;
+                    for start in (0..end).step_by(32) {
+                        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+                        if self.n >= 1 << 20 {
+                            for at in [start, start + 16] {
+                                // SAFETY: the 32-element tile includes both complete
+                                // cache lines. Each output range is disjoint.
+                                unsafe {
+                                    stream_line(
+                                        x.as_ptr().add(at),
+                                        y.as_ptr().add(at),
+                                        z.as_ptr().add(at),
+                                        s.as_mut_ptr().add(at),
+                                        *scale,
+                                    );
+                                }
+                            }
+                            continue;
+                        }
+                        for k in start..start + 32 {
+                            s[k] = (x[k] * scale + y[k]) / z[k].sqrt();
                         }
                     }
-                    for k in 0..tail.len() {
-                        tail[k] = (xt[k] * scale + yt[k]) / zt[k].sqrt();
+                    for k in end..s.len() {
+                        s[k] = (x[k] * scale + y[k]) / z[k].sqrt();
                     }
                 });
             return out;
@@ -354,6 +368,54 @@ impl<'a> Kernel<'a> {
             Reduction::Mean => (stats.sum + stats.correction) / self.n as f64,
             Reduction::Sum | Reduction::Precise => stats.sum + stats.correction,
         }
+    }
+}
+
+// Stream pairs of NEON registers to avoid keeping large one-use output
+// lines in the private caches. Apple arm64 always has Advanced SIMD.
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+#[inline(always)]
+unsafe fn stream_line(x: *const f64, y: *const f64, z: *const f64, d: *mut f64, scale: f64) {
+    use std::arch::aarch64::*;
+    // SAFETY: the caller supplies 16 readable elements per input and
+    // 16 writable elements at d. The stores cover exactly 128 bytes.
+    unsafe {
+        // Signal streaming access for both inputs and outputs. Each pair
+        // consumes four f64s. Keeping loads explicit lets the CPU avoid
+        // evicting unrelated data during large one-pass evaluations.
+        #[inline(always)]
+        unsafe fn load_line(p: *const f64) -> [float64x2_t; 8] {
+            let (a, b, c, d, e, f, g, h);
+            // SAFETY: p spans one complete line guaranteed by the caller.
+            unsafe {
+                std::arch::asm!(
+                    "ldnp q0, q1, [{src}]",
+                    "ldnp q2, q3, [{src}, #32]",
+                    "ldnp q4, q5, [{src}, #64]",
+                    "ldnp q6, q7, [{src}, #96]",
+                    src=in(reg)p,
+                    out("v0")a, out("v1")b, out("v2")c, out("v3")d,
+                    out("v4")e, out("v5")f, out("v6")g, out("v7")h,
+                    options(nostack,readonly,preserves_flags)
+                );
+            }
+            [a, b, c, d, e, f, g, h]
+        }
+        let roots = load_line(z).map(|v| vsqrtq_f64(v));
+        let products = load_line(x).map(|v| vmulq_n_f64(v, scale));
+        let addends = load_line(y);
+        let out: [_; 8] =
+            std::array::from_fn(|i| vdivq_f64(vaddq_f64(products[i], addends[i]), roots[i]));
+        std::arch::asm!(
+            "stnp q0, q1, [{dst}]",
+            "stnp q2, q3, [{dst}, #32]",
+            "stnp q4, q5, [{dst}, #64]",
+            "stnp q6, q7, [{dst}, #96]",
+            dst=in(reg)d,
+            in("v0")out[0], in("v1")out[1], in("v2")out[2], in("v3")out[3],
+            in("v4")out[4], in("v5")out[5], in("v6")out[6], in("v7")out[7],
+            options(nostack,preserves_flags)
+        );
     }
 }
 

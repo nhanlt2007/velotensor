@@ -313,3 +313,93 @@ def test_segment_reuse_keeps_views_and_overwrites_offsets():
         del frame
     vt.clear_output_cache()
     np.testing.assert_array_equal(old["x"].to_numpy(), x[x > 500])
+
+
+@pytest.mark.parametrize("reuse", ["array", "view", "fresh", "weak"])
+def test_prefetch_ownership(reuse):
+    import threading
+    import weakref
+    tid = threading.get_ident()
+    n = 65536
+    buf = np.empty(n, dtype=np.int64)
+    refs = []
+
+    def batches():
+        for i in range(5):
+            assert threading.get_ident() == tid
+            buf.fill(i)
+            if reuse == "fresh":
+                yield {"k": buf.copy(), "x": np.arange(n) + i}
+            elif reuse == "view":
+                yield {"k": buf.view(), "x": buf + 10}
+            elif reuse == "weak":
+                a = buf.copy()
+                refs.append(weakref.ref(a))
+                yield {"k": a, "x": buf + 10}
+                a.fill(-1)
+            else:
+                yield {"k": buf, "x": buf + 10}
+        buf.fill(-1)
+
+    frame = vt.DataFrame.from_batches(batches())
+    np.testing.assert_array_equal(frame["k"].to_numpy(), np.repeat(np.arange(5), n))
+    assert all(ref() is None for ref in refs)
+
+
+def test_prefetch_generator_exception():
+    def batches():
+        yield {"k": np.arange(65536), "v": np.ones(65536, dtype=np.int64)}
+        raise RuntimeError("producer stopped")
+
+    with pytest.raises(RuntimeError, match="producer stopped"):
+        vt.DataFrame.from_batches(batches())
+
+
+@pytest.mark.parametrize("n", [0, 1, 65536, 65537, 12*65536+11])
+def test_shared_file_batches(tmp_path, n):
+    x = np.arange(n, dtype=np.int64)
+    columns = {"t": x, "k": x % 47}
+    paths = {k: tmp_path/k for k in columns}
+    for k, path in paths.items():
+        columns[k].tofile(path)
+    opts = {"encodings": {"t": "delta"}}
+    reader = vt.file_batches(paths)
+    assert iter(reader) is reader
+    full = vt.DataFrame.from_batches(reader, **opts)
+    assert list(reader) == []
+    for k, arr in columns.items():
+        np.testing.assert_array_equal(full[k].to_numpy(), arr)
+    reader = vt.file_batches(paths)
+    first = next(reader, None)
+    tail = vt.DataFrame.from_batches(reader, **opts)
+    for k, arr in columns.items():
+        np.testing.assert_array_equal(tail[k].to_numpy(), arr[65536:])
+        if n:
+            np.testing.assert_array_equal(first[k], arr[:65536])
+    batches = list(vt.file_batches(paths))
+    if n:
+        np.testing.assert_array_equal(np.concatenate([b["k"] for b in batches]), columns["k"])
+
+
+def test_shared_reader_errors(tmp_path):
+    a, b = tmp_path/"a", tmp_path/"b"
+    a.write_bytes(bytes(9))
+    with pytest.raises(ValueError):
+        vt.file_batches({"a": a})
+    a.write_bytes(bytes(16))
+    b.write_bytes(bytes(8))
+    with pytest.raises(ValueError):
+        vt.file_batches({"a": a, "b": b})
+    it = vt.file_batches({"a": a})
+    a.write_bytes(bytes(8))
+    with pytest.raises(OSError):
+        next(it)
+
+
+def test_irregular_delta_endpoints():
+    x = np.arange(65536, dtype=np.int64)
+    x[128::256] = -11
+    col = vt.DataFrame.from_batches([{"x": x}], encodings={"x": "delta"})["x"]
+    np.testing.assert_array_equal(col.to_numpy(), x)
+    assert col.min() == -11
+    assert col.sum() == x.sum()

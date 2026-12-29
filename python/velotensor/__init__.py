@@ -3,7 +3,7 @@ import numpy as np
 
 from ._core import Expr, clear_output_cache
 from .bridge import Bridge, from_numpy, from_torch, from_arrow, from_dlpack
-from .frame import DataFrame, Series, groupby, rolling
+from .frame import file_batches, DataFrame, Series, groupby, rolling
 
 
 def _operand(value):

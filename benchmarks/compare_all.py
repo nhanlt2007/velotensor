@@ -37,7 +37,7 @@ def measure():
                 rows=frame.N, elements=tensor.N, batch=frame.BATCH, repeats=REPS,
                 threads=os.getenv("RAYON_NUM_THREADS", "default"),
                 versions={k: version(k) for k in ("numpy", "pandas", "polars", VT)})
-    meta.update(logical_cpus=os.cpu_count(), load_start=os.getloadavg()[0])
+    meta.update(reader="parallel", logical_cpus=os.cpu_count(), load_start=os.getloadavg()[0])
     env = dict(os.environ, VT_REPS=str(REPS), VT_RAW="1", VT_ROWS=str(frame.N))
 
     def suite(name):
@@ -47,7 +47,7 @@ def measure():
             row = {}
             for label in engines:
                 engine = VT if label == HINT else label
-                env.update(VT_READER="native", VT_NO_HINT="0" if label == HINT else "1")
+                env.update(VT_READER="parallel", VT_NO_HINT="0" if label == HINT else "1")
                 args = ([tensor.__file__, task, engine] if name == "tensor"
                         else [frame.__file__, engine, task])
                 record = json.loads(subprocess.check_output([sys.executable, *args], env=env))
@@ -103,16 +103,16 @@ def gates(s):
     files = s["files"]
     build = files["build"]
     iterator = json.loads((HERE/"hint-trials.json").read_text(encoding="utf-8"))
-    for variant in ("known", "unknown"):
+    for variant in ("known", "unknown", "native", "native_hint", "pandas", "polars"):
         trial = iterator[variant]
         t = np.asarray(trial["times"])
         if (trial["digest"] != build[VT]["digest"] or trial["check"][0] != 10**7
                 or t.shape != (REPS,) or not np.all(np.isfinite(t) & (t > 0))
                 or not 0 < trial["peak"] < float("inf")):
             raise ValueError("invalid iterator trial")
-    stream = median(iterator, "unknown")
-    rss = max(build[VT]["peak"], iterator["unknown"]["peak"])
-    speed = median(build, "polars")/max(stream, median(build))
+    stream = median(build)
+    rss = max(build[VT]["peak"], iterator["native"]["peak"])
+    speed = median(build, "polars")/max(stream, median(iterator, "native"))
     savings = [100*(1-rss/build[e]["peak"]) for e in ENGINES[:2]]
     expr = s["tensor"]["scaled"]
     boost = median(expr, "numpy")/median(expr)
@@ -120,8 +120,8 @@ def gates(s):
     group = files["filter_group"]
     latency = max(median(files[k]) for k in ("sum", "mean", "min", "max"))
     return [
-        ["Batch build", f"iterator {stream:.4f} ms · native {median(build):.4f} ms · slower path {speed:.2f}× Polars",
-         "≤12 ms and ≥1.6×", max(stream, median(build)) <= 12 and speed >= 1.6],
+        ["Batch build", f"iterator {stream:.4f} ms · native {median(iterator,'native'):.4f} ms · slower path {speed:.2f}× Polars",
+         "≤12 ms and ≥1.6×", max(stream, median(iterator, "native")) <= 12 and speed >= 1.6],
         ["NumPy float64 view", f"{median(borrow):.6f} ms · shared storage",
          "≤1.5 ms", median(borrow) <= 1.5 and borrow[VT]["shared"]],
         ["Build peak RSS", f"{rss:.2f} MB · {savings[0]:.2f}% / {savings[1]:.2f}% saved",
@@ -138,6 +138,8 @@ def gates(s):
 def render(check):
     data = json.loads(RAW.read_text(encoding="utf-8"))
     suites, meta = data["suites"], data["meta"]
+    if meta["reader"] != "parallel":
+        raise ValueError("unexpected file reader")
     if (meta["rows"], meta["elements"], meta["batch"], meta["repeats"]) != (10**7, 2*10**7, 65536, REPS):
         raise ValueError("unexpected fixture dimensions")
     for name, (tasks, _) in TASKS.items():
@@ -165,12 +167,18 @@ def render(check):
     common = [platform_line, "", load, "",
               f"{count:,} timed trials, {meta['repeats']} per case. Tables show median wall time "
               f"for {meta['rows']:,} rows or {meta['elements']:,} elements for fused math. "
-              "File ingestion uses the native reader without a row hint unless labeled otherwise.", "",
-              f"An additional {2*REPS} trials measured the Python batch iterator. "
-              f"Without a hint it took {median(iterator,'unknown'):.6f} ms at {iterator['unknown']['peak']:.2f} MB peak RSS. "
-              f"With a hint it took {median(iterator,'known'):.6f} ms at {iterator['known']['peak']:.2f} MB. "
-              "Build and memory gates require both unhinted paths to pass. "
-              "The iterator uses the same NumPy file reads as pandas and Polars.", "",
+              "All file comparisons use the same parallel `vt.file_batches` iterator. "
+              "Build includes file opening, reads and frame construction. The gates also check "
+              "VeloTensor’s direct file reader without a hint. Both paths must pass.", "",
+              f"An additional {6*REPS} trials cover sequential `np.fromfile` and direct reads. "
+              "The sequential controls use the original Python producer.", "",
+              "| Build control | Median ms | Peak RSS MB |",
+              "|---|---:|---:|"]
+    for key, title in (("pandas", "Sequential pandas"), ("polars", "Sequential Polars"),
+                       ("unknown", "Sequential VeloTensor"), ("known", "Sequential VeloTensor with hint"),
+                       ("native", "Direct from_files"), ("native_hint", "Direct from_files with hint")):
+        common.append(f"| {title} | {median(iterator,key):.6f} | {iterator[key]['peak']:.2f} |")
+    common += ["",
               "| Acceptance check | Measured | Required | Status |", "|---|---|---|---|"]
     for label, value, target, passed in verdict:
         common.append(f"| {label} | {value} | {target} | {'✅ Pass' if passed else '❌ Miss'} |")
@@ -189,7 +197,7 @@ def render(check):
         summary.append(f"| {label} | {values} | {row[VT]['peak']:.2f} |")
     summary += ["", "Input columns store totals and extrema during compression. The individual "
                 "reductions measure metadata access. Build + sum includes ingestion and the first lookup. "
-                "The native file reader and the Python batch iterator have different costs.", "",
+                "The parallel iterator yields NumPy views to pandas and Polars. VeloTensor compresses the same column buffers directly inside reader workers.", "",
                 "[Detailed results and methodology](benchmarks/RESULTS.md) · "
                 "[Raw trials](benchmarks/trials.json)", ""]
     lines = ["# VeloTensor performance audit", "", *common, "[Raw measurements](trials.json) · "
@@ -215,8 +223,8 @@ def render(check):
               "- The NumPy view case uses an existing contiguous float64 vector and verifies shared memory. "
               "The resident frame case compresses three integer columns. pandas and Polars can reuse these input buffers.",
               "- File tasks include the same native int64 files generated once outside the workers. "
-              "VeloTensor uses parallel bounded reads via `from_files`. The vt-hint variant supplies the row count. "
-              "File size is available to both. pandas and Polars use NumPy file batches and preallocated final columns. "
+              "All three engines call `vt.file_batches` with the same files and ordered batches. The vt-hint variant supplies the row count to `from_batches`. "
+              "File size is available to all. pandas and Polars copy NumPy views into preallocated final columns. The Python iterator queues ordered NumPy batches. VeloTensor uses the iterator’s indexed Rust consumer to schedule batches dynamically, compressing each column before reusing its scratch buffer. "
               "Reader and encoding costs are included together in build and build_sum. Other tasks start with ready frames.",
               "- The fixture uses seed 2026, sequential timestamps, keys from 0 through 4095 and values from −500 "
               "through 499. Filter keeps values ≥250. Groups are sorted by key with integer sums. "
@@ -229,7 +237,7 @@ def render(check):
               f"bytes in Rust allocations of at least {meta['elements']*8:,} bytes. "
               "This tests full-size intermediate arrays only. DAG metadata, scheduler overhead and smaller allocations "
               "are outside that counter. Peak RSS includes imports, setup, warmups and timed outputs in decimal MB.",
-              "- The [Python iterator comparison](check_hint.py) ([raw trials](hint-trials.json)) uses `from_batches`. "
+              "- The [Python iterator comparison](check_hint.py) ([raw trials](hint-trials.json)) includes sequential `from_batches` and direct `from_files`. "
               "Do not extrapolate native file latency to Python producers or network streams.", ""]
     readme = HERE.parent / "README.md"
     start, end = "<!-- results:start -->", "<!-- results:end -->"

@@ -136,7 +136,7 @@ def test_affine_root_tail(length):
     check(((vt.array(a)*-3.25 + b) / vt.sqrt(c)).eval(), (a*-3.25+b)/np.sqrt(c))
 
 
-@pytest.mark.parametrize("n", [8191, 8192, 8193, 131073, 262175])
+@pytest.mark.parametrize("n", [8191, 8192, 8193, 16383, 16384, 16385, 131073, 262175, 1048576, 1048593])
 def test_affine_offset_stripes(n):
     rng = np.random.default_rng(37)
     a, b, c = [rng.uniform(.1, 2., n+i)[i:] for i in (1, 3, 5)]
