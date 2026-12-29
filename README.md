@@ -107,9 +107,21 @@ constructors still reject floating and masked data. Tensor reductions propagate
 NaN and infinity. Neumaier improves summation accuracy but does not guarantee
 a correctly rounded result for every input.
 
+### Current Fused Math measurement
+
+On Apple M5 Pro with 6 Rayon threads, the median over 100 runs of
+`(a * 2.5 + b) / sqrt(c)` on 20 million float64 elements was
+**2.424562 ms** versus **13.655126 ms** in NumPy (5.6320×).
+The [audit](benchmarks/RESULTS.md#compute-matrix) recorded **6/6 VIP** and
+**9/10 overall** on this host. The 5.8× goal remains open.
+This is a warm measurement with recycled output storage. Each call reads all
+inputs and recomputes the result. The allocation audit detected no additional
+full-size tensor. The streaming kernel is specific to Apple Silicon on macOS.
+
 ### Reproduce the replacement audit
 
-Build with the allocation counters as described below. Run
+Build with the allocation counters as described below. Set the environment
+variable `RAYON_NUM_THREADS=6` for both commands to reproduce this run. Run
 `python benchmarks/bench_io_parity.py` followed by
 `python benchmarks/bench_matrix.py`. The latter reuses the I/O samples on
 matching hosts. Rerun both after changing the build. Find the timings in the

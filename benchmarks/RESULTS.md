@@ -130,7 +130,7 @@ These are separate runs from the reference suite above. Times are milliseconds. 
 
 ### File I/O parity
 
-Apple M5 Pro · arm64 · 15 logical CPUs · macOS-27.3.1-arm64-arm-64bit-Mach-O · Python 3.14.7 · Rayon 7 · 100 trials/case
+Apple M5 Pro · arm64 · 15 logical CPUs · macOS-27.3.1-arm64-arm-64bit-Mach-O · Python 3.14.7 · Rayon 6 · 100 trials/case
 
 `end_to_end_ms` includes open, read, parsing and frame construction. `compute_only_ms` measures construction from the same preloaded int64 arrays for every format. It is a separate baseline, never a subtraction. NumPy wraps a column mapping. pandas and Polars can borrow inputs. VeloTensor compresses them.
 
@@ -138,52 +138,52 @@ Parallel uses `vt.file_batches` for all engines. Raw reads whole columns with `n
 
 | Case | Engine | p50 | p95 | Mean | Peak | Delta | Reference / VT |
 |---|---|---:|---:|---:|---:|---:|---:|
-| end_to_end_ms / parallel | numpy | 7.193938 | 7.730837 | 7.236788 | 310.280 | 274.743 | 1.968× |
-| end_to_end_ms / parallel | pandas | 7.594792 | 7.930726 | 7.584763 | 372.048 | 269.648 | 2.078× |
-| end_to_end_ms / parallel | polars | 7.398625 | 7.882135 | 7.433665 | 338.248 | 270.893 | 2.024× |
-| end_to_end_ms / parallel | velotensor | 3.655604 | 3.925281 | 3.671423 | 75.776 | 39.895 | — |
-| end_to_end_ms / raw | numpy | 11.912604 | 12.394261 | 11.854270 | 274.760 | 239.731 | 0.800× |
-| end_to_end_ms / raw | pandas | 12.264833 | 12.581052 | 12.211065 | 342.065 | 240.140 | 0.824× |
-| end_to_end_ms / raw | polars | 11.954187 | 12.452702 | 11.895148 | 308.232 | 241.484 | 0.803× |
-| end_to_end_ms / raw | velotensor | 14.888855 | 15.433204 | 14.897239 | 309.690 | 274.022 | — |
-| end_to_end_ms / csv | numpy | 49.749167 | 53.333894 | 50.285854 | 1318.257 | 1261.175 | 0.918× |
-| end_to_end_ms / csv | pandas | 62.187812 | 65.628868 | 62.546653 | 1072.677 | 970.588 | 1.148× |
-| end_to_end_ms / csv | polars | 30.474688 | 34.478487 | 30.597116 | 656.949 | 590.234 | 0.562× |
-| end_to_end_ms / csv | velotensor | 54.183563 | 57.544636 | 54.599143 | 1350.205 | 1292.829 | — |
-| end_to_end_ms / parquet | numpy | 31.622292 | 33.357241 | 31.764027 | 790.888 | 734.069 | 0.918× |
-| end_to_end_ms / parquet | pandas | 29.909146 | 31.232273 | 30.060873 | 742.294 | 640.352 | 0.869× |
-| end_to_end_ms / parquet | polars | 8.066916 | 10.562679 | 8.332495 | 594.117 | 527.352 | 0.234× |
-| end_to_end_ms / parquet | velotensor | 34.430000 | 36.276592 | 34.501765 | 846.201 | 788.939 | — |
-| compute_only_ms | numpy | 0.000125 | 0.000127 | 0.000119 | 275.087 | 0.000 | 0.000× |
-| compute_only_ms | pandas | 0.020375 | 0.045412 | 0.024567 | 342.114 | 0.049 | 0.007× |
-| compute_only_ms | polars | 0.010375 | 0.015423 | 0.011127 | 308.232 | 1.409 | 0.004× |
-| compute_only_ms | velotensor | 2.739875 | 2.907826 | 2.734344 | 309.559 | 33.915 | — |
+| end_to_end_ms / parallel | numpy | 7.225501 | 7.438802 | 7.239322 | 307.036 | 271.122 | 1.797× |
+| end_to_end_ms / parallel | pandas | 7.372020 | 7.630515 | 7.418723 | 373.113 | 270.598 | 1.834× |
+| end_to_end_ms / parallel | polars | 7.252021 | 7.663785 | 7.293600 | 340.460 | 272.892 | 1.804× |
+| end_to_end_ms / parallel | velotensor | 4.020604 | 4.374059 | 4.056630 | 75.383 | 39.862 | — |
+| end_to_end_ms / raw | numpy | 11.576688 | 12.362015 | 11.717200 | 274.760 | 239.731 | 0.788× |
+| end_to_end_ms / raw | pandas | 12.243125 | 12.943439 | 12.266746 | 342.295 | 240.124 | 0.833× |
+| end_to_end_ms / raw | polars | 12.088958 | 12.639634 | 12.099263 | 308.511 | 241.467 | 0.823× |
+| end_to_end_ms / raw | velotensor | 14.694896 | 15.061803 | 14.737504 | 311.165 | 275.235 | — |
+| end_to_end_ms / csv | numpy | 50.413500 | 55.061069 | 51.065703 | 1417.888 | 1361.101 | 0.928× |
+| end_to_end_ms / csv | pandas | 64.315334 | 67.367460 | 64.581804 | 1145.635 | 1043.546 | 1.184× |
+| end_to_end_ms / csv | polars | 31.232854 | 35.504492 | 31.477187 | 664.355 | 597.606 | 0.575× |
+| end_to_end_ms / csv | velotensor | 54.324062 | 58.775239 | 55.600776 | 1435.288 | 1377.960 | — |
+| end_to_end_ms / parquet | numpy | 30.692729 | 33.110249 | 30.962918 | 782.860 | 725.778 | 0.905× |
+| end_to_end_ms / parquet | pandas | 29.458125 | 30.512262 | 29.606876 | 754.729 | 652.902 | 0.869× |
+| end_to_end_ms / parquet | polars | 7.831208 | 10.562702 | 8.320245 | 617.529 | 550.748 | 0.231× |
+| end_to_end_ms / parquet | velotensor | 33.917230 | 36.166968 | 34.225659 | 862.896 | 805.601 | — |
+| compute_only_ms | numpy | 0.000125 | 0.000167 | 0.000123 | 275.055 | 0.000 | 0.000× |
+| compute_only_ms | pandas | 0.019875 | 0.029204 | 0.021858 | 341.950 | 0.066 | 0.007× |
+| compute_only_ms | polars | 0.010229 | 0.011243 | 0.010547 | 308.265 | 1.458 | 0.004× |
+| compute_only_ms | velotensor | 2.842875 | 2.958331 | 2.854945 | 311.067 | 35.095 | — |
 
 ### Compute matrix
 
-Apple M5 Pro · arm64 · 15 logical CPUs · macOS-27.3.1-arm64-arm-64bit-Mach-O · Python 3.14.7 · Rayon 7 · 100 trials/case
+Apple M5 Pro · arm64 · 15 logical CPUs · macOS-27.3.1-arm64-arm-64bit-Mach-O · Python 3.14.7 · Rayon 6 · 100 trials/case
 
 Integer full scans decode compressed values into exact i128 accumulators. The float scan uses Neumaier compensation. Metadata lookup is measured per call over repeated calls to an immutable integer column. No scan speedup is attributed to cached lookup. A dash indicates no comparable reference.
 
 | Case | Engine | p50 | p95 | Mean | Peak | Delta | Reference / VT |
 |---|---|---:|---:|---:|---:|---:|---:|
-| scaled | numpy | 13.949729 | 14.655369 | 14.039914 | 837.796 | 319.848 | 5.596× |
-| scaled | velotensor | 2.492916 | 2.752371 | 2.528631 | 679.690 | 161.759 | — |
-| zero_copy | numpy | 0.000009 | 0.000010 | 0.000010 | 115.786 | 0.000 | 0.014× |
-| zero_copy | velotensor | 0.000667 | 0.000719 | 0.000674 | 117.473 | 1.196 | — |
-| float_sum | numpy | 1.202708 | 1.255837 | 1.209730 | 114.983 | 0.000 | 0.966× |
-| float_sum | velotensor | 1.244416 | 1.426475 | 1.261951 | 117.424 | 0.377 | — |
-| direct | velotensor | 3.571771 | 3.807158 | 3.603075 | 77.332 | 40.665 | — |
-| filter_group | pandas | 19.350959 | 19.865948 | 19.425193 | 523.518 | 155.189 | 7.529× |
-| filter_group | polars | 9.204500 | 10.295704 | 9.359294 | 647.971 | 312.001 | 3.581× |
-| filter_group | velotensor | 2.570272 | 2.819192 | 2.587716 | 82.297 | 7.537 | — |
-| uncached | pandas | 0.903896 | 1.030488 | 0.919698 | 368.329 | 0.000 | 0.303× |
-| uncached | polars | 0.874000 | 0.966843 | 0.883663 | 336.282 | 0.000 | 0.293× |
-| uncached | velotensor | 2.979771 | 3.214305 | 2.987608 | 74.793 | 0.000 | — |
-| sum | velotensor | 0.000197 | 0.000230 | 0.000203 | 74.564 | 0.000 | — |
-| mean | velotensor | 0.000189 | 0.000212 | 0.000193 | 74.531 | 0.000 | — |
-| min | velotensor | 0.000190 | 0.000216 | 0.000194 | 74.154 | 0.000 | — |
-| max | velotensor | 0.000195 | 0.000213 | 0.000199 | 75.006 | 0.000 | — |
+| scaled | numpy | 13.655126 | 14.147853 | 13.727375 | 837.911 | 319.832 | 5.632× |
+| scaled | velotensor | 2.424562 | 2.516924 | 2.439014 | 679.477 | 161.546 | — |
+| zero_copy | numpy | 0.000009 | 0.000010 | 0.000009 | 115.687 | 0.000 | 0.014× |
+| zero_copy | velotensor | 0.000657 | 0.000675 | 0.000662 | 117.375 | 1.163 | — |
+| float_sum | numpy | 1.138333 | 1.205539 | 1.154077 | 114.983 | 0.000 | 0.835× |
+| float_sum | velotensor | 1.363229 | 1.579423 | 1.398568 | 117.375 | 0.328 | — |
+| direct | velotensor | 3.860917 | 4.158896 | 3.902752 | 76.038 | 39.780 | — |
+| filter_group | pandas | 19.190854 | 20.792998 | 19.451545 | 522.912 | 155.238 | 6.599× |
+| filter_group | polars | 9.516750 | 10.992946 | 9.701637 | 630.325 | 294.879 | 3.273× |
+| filter_group | velotensor | 2.908021 | 3.195477 | 2.923907 | 81.183 | 7.356 | — |
+| uncached | pandas | 0.939312 | 1.027117 | 0.949861 | 367.919 | 0.000 | 0.271× |
+| uncached | polars | 0.887729 | 1.016570 | 0.906628 | 335.413 | 0.000 | 0.256× |
+| uncached | velotensor | 3.464583 | 3.748477 | 3.462495 | 73.974 | 0.000 | — |
+| sum | velotensor | 0.000188 | 0.000201 | 0.000191 | 73.695 | 0.000 | — |
+| mean | velotensor | 0.000184 | 0.000194 | 0.000185 | 73.564 | 0.000 | — |
+| min | velotensor | 0.000179 | 0.000192 | 0.000180 | 73.908 | 0.000 | — |
+| max | velotensor | 0.000186 | 0.000197 | 0.000188 | 74.203 | 0.000 | — |
 
 - Batch <=12 ms and >=1.6x Polars — pass
 - Zero copy <=1.5 ms — pass

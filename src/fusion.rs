@@ -271,6 +271,41 @@ impl<'a> Kernel<'a> {
             for i in 0..head {
                 out[i] = (x[i] * scale + y[i]) / z[i].sqrt();
             }
+            #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+            if self.n >= 1 << 20 {
+                // Separate complete tiles from the one global tail. A worker
+                // gets a multiple of the cache line size on every iteration.
+                let (tiles, tail) = out[head..].as_chunks_mut::<32>();
+                let base = head + tiles.len() * 32;
+                let scale = *scale;
+                const GROUP: usize = 256;
+                tiles
+                    .par_chunks_mut(GROUP)
+                    .enumerate()
+                    .for_each(|(j, group)| {
+                        let first = head + j * GROUP * 32;
+                        for (k, tile) in group.iter_mut().enumerate() {
+                            let i = first + k * 32;
+                            // SAFETY: all input slices match the output length.
+                            // Every tile owns two disjoint 16-element cache lines.
+                            unsafe {
+                                for at in [0, 16] {
+                                    stream_line(
+                                        x.as_ptr().add(i + at),
+                                        y.as_ptr().add(i + at),
+                                        z.as_ptr().add(i + at),
+                                        tile.as_mut_ptr().add(at),
+                                        scale,
+                                    );
+                                }
+                            }
+                        }
+                    });
+                for (i, v) in tail.iter_mut().enumerate() {
+                    *v = (x[base + i] * scale + y[base + i]) / z[base + i].sqrt();
+                }
+                return out;
+            }
             const STRIPE: usize = 4096;
             out[head..]
                 .par_chunks_mut(STRIPE)
@@ -281,23 +316,6 @@ impl<'a> Kernel<'a> {
                     let (x, y, z) = (&x[range.clone()], &y[range.clone()], &z[range]);
                     let end = s.len() / 32 * 32;
                     for start in (0..end).step_by(32) {
-                        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-                        if self.n >= 1 << 20 {
-                            for at in [start, start + 16] {
-                                // SAFETY: the 32-element tile includes both complete
-                                // cache lines. Each output range is disjoint.
-                                unsafe {
-                                    stream_line(
-                                        x.as_ptr().add(at),
-                                        y.as_ptr().add(at),
-                                        z.as_ptr().add(at),
-                                        s.as_mut_ptr().add(at),
-                                        *scale,
-                                    );
-                                }
-                            }
-                            continue;
-                        }
                         for k in start..start + 32 {
                             s[k] = (x[k] * scale + y[k]) / z[k].sqrt();
                         }

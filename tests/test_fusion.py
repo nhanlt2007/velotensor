@@ -143,3 +143,24 @@ def test_affine_offset_stripes(n):
     x, y, z = map(vt.from_numpy, (a, b, c))
     result = ((x * 2.5 + y) / vt.sqrt(z)).eval()
     np.testing.assert_array_equal(result, (a * 2.5 + b) / np.sqrt(c))
+
+
+def test_large_streaming_affine_special_values():
+    n = 2**22 + 97
+    base = np.arange(n + 3, dtype=np.float64)
+    a, b = base[1:n+1], base[2:n+2]
+    c = np.ones(n)
+    c[::8192] = -1
+    c[63::8192] = np.inf
+    c[64::8192] = -0.
+    c[-2] = np.nan
+    x, y, z = map(vt.from_numpy, (a, b, c))
+    expr = (x * -2.5 + y) / vt.sqrt(z)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for multiplier in (1., -1.):
+            a *= multiplier
+            ref = (a * -2.5 + b) / np.sqrt(c)
+            actual = expr.eval()
+            np.testing.assert_array_equal(actual, ref)
+            np.testing.assert_array_equal(np.signbit(actual[ref == 0]), np.signbit(ref[ref == 0]))
+            del actual
