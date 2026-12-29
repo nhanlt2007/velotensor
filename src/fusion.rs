@@ -265,21 +265,33 @@ impl<'a> Kernel<'a> {
                 self.inputs[*c].as_slice(),
             )
         {
-            const STRIPE: usize = 4096;
-            out.par_chunks_mut(STRIPE).enumerate().for_each(|(j, s)| {
-                let i = j * STRIPE;
-                let range = i..i + s.len();
-                let (x, y, z) = (&x[range.clone()], &y[range.clone()], &z[range]);
-                let end = s.len() / 64 * 64;
-                for pos in (0..end).step_by(64) {
-                    for k in pos..pos + 64 {
-                        s[k] = (x[k] * scale + y[k]) / z[k].sqrt();
+            // Split at cache-line boundaries so adjacent workers never write
+            // to different halves of the same line on Apple or x86 CPUs.
+            let head = out.as_ptr().align_offset(128).min(out.len());
+            for i in 0..head {
+                out[i] = (x[i] * scale + y[i]) / z[i].sqrt();
+            }
+            const STRIPE: usize = 8192;
+            out[head..]
+                .par_chunks_mut(STRIPE)
+                .enumerate()
+                .for_each(|(j, s)| {
+                    let i = head + j * STRIPE;
+                    let range = i..i + s.len();
+                    let (x, y, z) = (&x[range.clone()], &y[range.clone()], &z[range]);
+                    let (tiles, tail) = s.as_chunks_mut::<64>();
+                    let (xs, xt) = x.as_chunks::<64>();
+                    let (ys, yt) = y.as_chunks::<64>();
+                    let (zs, zt) = z.as_chunks::<64>();
+                    for (((dst, a), b), c) in tiles.iter_mut().zip(xs).zip(ys).zip(zs) {
+                        for k in 0..64 {
+                            dst[k] = (a[k] * scale + b[k]) / c[k].sqrt();
+                        }
                     }
-                }
-                for k in end..s.len() {
-                    s[k] = (x[k] * scale + y[k]) / z[k].sqrt();
-                }
-            });
+                    for k in 0..tail.len() {
+                        tail[k] = (xt[k] * scale + yt[k]) / zt[k].sqrt();
+                    }
+                });
             return out;
         }
         out.par_chunks_mut(CHUNK).enumerate().for_each(|(j, s)| {

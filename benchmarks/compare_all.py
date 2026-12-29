@@ -37,6 +37,7 @@ def measure():
                 rows=frame.N, elements=tensor.N, batch=frame.BATCH, repeats=REPS,
                 threads=os.getenv("RAYON_NUM_THREADS", "default"),
                 versions={k: version(k) for k in ("numpy", "pandas", "polars", VT)})
+    meta.update(logical_cpus=os.cpu_count(), load_start=os.getloadavg()[0])
     env = dict(os.environ, VT_REPS=str(REPS), VT_RAW="1", VT_ROWS=str(frame.N))
 
     def suite(name):
@@ -69,6 +70,7 @@ def measure():
         suite("files")
     import check_hint
     check_hint.main()
+    meta["load_end"] = os.getloadavg()[0]
     payload = dict(meta=meta, suites=results)
     payload["acceptance"] = gates(results)
     RAW.write_text(json.dumps(payload, allow_nan=False, indent=2)+"\n", encoding="utf-8")
@@ -157,7 +159,10 @@ def render(check):
                      + " · ".join(f"{k} {v}" for k, v in meta["versions"].items())
                      + f" · Rayon threads {meta['threads']}")
     iterator = json.loads((HERE/"hint-trials.json").read_text(encoding="utf-8"))
-    common = [platform_line, "",
+    load = (f"Host load average (one minute) at start and finish was {meta['load_start']:.2f} "
+            f"and {meta['load_end']:.2f} on {meta['logical_cpus']} logical CPUs. "
+            "Concurrent work can affect these sequential measurements.")
+    common = [platform_line, "", load, "",
               f"{count:,} timed trials, {meta['repeats']} per case. Tables show median wall time "
               f"for {meta['rows']:,} rows or {meta['elements']:,} elements for fused math. "
               "File ingestion uses the native reader without a row hint unless labeled otherwise.", "",

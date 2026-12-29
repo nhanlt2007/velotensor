@@ -119,7 +119,7 @@ def test_errors():
         a.groupby("k").agg({"x": "bad"})
 
 
-@pytest.mark.parametrize("width", [0, 1, 3, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 32, 63])
+@pytest.mark.parametrize("width", [*range(18), 32, 63])
 def test_bitmap_widths(width):
     x = np.random.default_rng(width).integers(0, 1 << width, 8191, dtype=np.int64)
     x[::256] = 0
@@ -285,3 +285,31 @@ def test_large_stream_relational_ops():
     np.testing.assert_array_equal(grouped["time"], [values[keys == i].sum() for i in range(17,55)])
     np.testing.assert_array_equal(df["time"].rolling(7).mean()[6:], values[3:-3])
     np.testing.assert_array_equal(df.join(dim, "k", "left")["val"].to_numpy().mask, keys >= 55)
+
+
+@pytest.mark.parametrize("op", ["sum", "min", "max", "mean", "count"])
+def test_dense_masked_groups(op):
+    pd = pytest.importorskip("pandas")
+    i = np.arange(262159, dtype=np.int64)
+    data = {"k": (i % 79) * 3 - 200, "x": i * 17 % 523 - 300}
+    frame = vt.DataFrame.from_batches(
+        {k: v[start:start+65536] for k, v in data.items()}
+        for start in range(0, len(i), 65536))
+    actual = frame.filter("x", "<", 13).groupby("k").agg({"x": op})
+    expected = pd.DataFrame(data)[data["x"] < 13].groupby("k").agg({"x": op}).reset_index()
+    for k in expected:
+        np.testing.assert_allclose(actual[k], expected[k], rtol=1e-12, atol=1e-12)
+
+
+def test_segment_reuse_keeps_views_and_overwrites_offsets():
+    rng = np.random.default_rng(911)
+    n = 65536
+    x = rng.integers(0, 1024, n, dtype=np.int64)
+    old = vt.DataFrame.from_batches([{"x": x}]).filter("x", ">", 500)
+    for offset in [0, -240, 10000, -1901]:
+        y = x[::-1] + offset
+        frame = vt.DataFrame.from_batches([{"x": y}])
+        np.testing.assert_array_equal(frame["x"].to_numpy(), y)
+        del frame
+    vt.clear_output_cache()
+    np.testing.assert_array_equal(old["x"].to_numpy(), x[x > 500])

@@ -3,7 +3,7 @@ use super::*;
 // Store one bitmap per frame. A checkpoint at every logical block lets parallel
 // readers seek directly to the first selected row without scanning earlier blocks.
 pub(super) struct Selection {
-    bits: Vec<u64>,
+    pub(super) bits: Vec<u64>,
     starts: Vec<(usize, u64)>,
     len: usize,
 }

@@ -5,6 +5,54 @@ const BLOCKS: usize = ROWS / BLOCK;
 
 pub(super) struct CompressedChunk(pub(super) Packed);
 
+// Reuse only released full segments. Exact width classes avoid growing
+// undersized buffers or retaining oversized vectors for narrow columns.
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering::Relaxed},
+};
+const WORDS_PER_BIT: usize = ROWS / 64;
+const LIMIT: usize = 32 * 1024 * 1024 / size_of::<u64>();
+static CACHED: AtomicUsize = AtomicUsize::new(0);
+static FREE: [Mutex<Vec<Vec<u64>>>; 16] = [const { Mutex::new(Vec::new()) }; 16];
+
+fn bucket(words: usize) -> Option<&'static Mutex<Vec<Vec<u64>>>> {
+    if !words.is_multiple_of(WORDS_PER_BIT) {
+        return None;
+    }
+    FREE.get((words / WORDS_PER_BIT).checked_sub(1)?)
+}
+pub(super) fn recycled(words: usize) -> Option<Vec<u64>> {
+    let buffer = bucket(words)?.lock().ok()?.pop()?;
+    CACHED.fetch_sub(buffer.capacity(), Relaxed);
+    Some(buffer)
+}
+
+impl Drop for CompressedChunk {
+    fn drop(&mut self) {
+        let n = self.0.words.capacity();
+        if self.0.len == ROWS
+            && let Some(slot) = bucket(n)
+            && let Ok(mut free) = slot.lock()
+            && CACHED
+                .try_update(Relaxed, Relaxed, |v| (v + n <= LIMIT).then_some(v + n))
+                .is_ok()
+        {
+            self.0.words.clear();
+            free.push(std::mem::take(&mut self.0.words));
+        }
+    }
+}
+pub(crate) fn clear_cache() {
+    for slot in &FREE {
+        if let Ok(mut free) = slot.lock() {
+            for buf in free.drain(..) {
+                CACHED.fetch_sub(buf.capacity(), Relaxed);
+            }
+        }
+    }
+}
+
 impl Packed {
     #[inline]
     pub(super) fn segment(&self, b: usize) -> (&Self, usize) {

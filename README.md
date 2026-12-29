@@ -25,34 +25,36 @@ Inputs must be aligned native float64 arrays of matching shape.
 <!-- results:start -->
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 12
 
+Host load average (one minute) at start and finish was 13.88 and 12.94 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
+
 6,400 timed trials, 100 per case. Tables show median wall time for 10,000,000 rows or 20,000,000 elements for fused math. File ingestion uses the native reader without a row hint unless labeled otherwise.
 
-An additional 200 trials measured the Python batch iterator. Without a hint it took 27.690230 ms at 86.88 MB peak RSS. With a hint it took 27.488375 ms at 112.02 MB. Build and memory gates require both unhinted paths to pass. The iterator uses the same NumPy file reads as pandas and Polars.
+An additional 200 trials measured the Python batch iterator. Without a hint it took 27.808459 ms at 83.43 MB peak RSS. With a hint it took 27.548917 ms at 82.31 MB. Build and memory gates require both unhinted paths to pass. The iterator uses the same NumPy file reads as pandas and Polars.
 
 | Acceptance check | Measured | Required | Status |
 |---|---|---|---|
-| Batch build | iterator 27.6902 ms · native 4.7444 ms · slower path 0.59× Polars | ≤12 ms and ≥1.6× | ❌ Miss |
-| NumPy float64 view | 0.000700 ms · shared storage | ≤1.5 ms | ✅ Pass |
-| Build peak RSS | 89.96 MB · 73.85% / 71.17% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
-| Scaled expression | 2.6895 ms · 5.27× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ❌ Miss |
-| Filter + group sum | 7.1612 ms · 1.45× Polars | ≤18 ms and faster than Polars | ✅ Pass |
-| Slowest metadata lookup | 0.000150 ms | ≤0.001 ms | ✅ Pass |
+| Batch build | iterator 27.8085 ms · native 5.3360 ms · slower path 0.77× Polars | ≤12 ms and ≥1.6× | ❌ Miss |
+| NumPy float64 view | 0.001244 ms · shared storage | ≤1.5 ms | ✅ Pass |
+| Build peak RSS | 83.43 MB · 76.26% / 73.94% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
+| Scaled expression | 4.5093 ms · 4.66× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ❌ Miss |
+| Filter + group sum | 4.9614 ms · 4.51× Polars | ≤18 ms and faster than Polars | ✅ Pass |
+| Slowest metadata lookup | 0.000247 ms | ≤0.001 ms | ✅ Pass |
 
 RSS savings compare against pandas and Polars, in that order. The NumPy view check borrows an existing vector. Building a compressed frame is separate.
 
 | Workload | NumPy ms | pandas ms | Polars ms | VeloTensor ms | VT peak MB |
 |---|---:|---:|---:|---:|---:|
-| Scaled expression | 14.169333 | — | — | 2.689500 | 677.28 |
-| Combined expression | 30.249938 | — | — | 4.021833 | 677.46 |
-| NumPy view | 0.000010 | — | — | 0.000700 | 116.83 |
-| Resident frame | — | 0.019563 | 0.010125 | 3.835187 | 313.39 |
-| File batches | — | 16.433854 | 16.358187 | 4.744354 | 89.96 |
-| File build + sum | — | 17.920437 | 17.573459 | 4.806667 | 89.74 |
-| Filter + group sum | — | 19.498625 | 10.354875 | 7.161188 | 87.65 |
-| Sum | — | 0.938979 | 0.904459 | 0.000136 | 72.04 |
-| Mean | — | 3.479375 | 0.956500 | 0.000133 | 70.55 |
-| Minimum | — | 0.994229 | 1.191750 | 0.000141 | 71.40 |
-| Maximum | — | 0.992729 | 1.176979 | 0.000150 | 71.25 |
+| Scaled expression | 21.011688 | — | — | 4.509292 | 677.90 |
+| Combined expression | 48.067312 | — | — | 9.541125 | 678.22 |
+| NumPy view | 0.000016 | — | — | 0.001244 | 116.72 |
+| Resident frame | — | 0.032605 | 0.015208 | 4.786563 | 322.40 |
+| File batches | — | 21.510292 | 21.387291 | 5.335959 | 76.74 |
+| File build + sum | — | 24.195625 | 29.073604 | 6.622563 | 79.22 |
+| Filter + group sum | — | 33.290521 | 22.394084 | 4.961374 | 82.61 |
+| Sum | — | 1.329688 | 1.213938 | 0.000235 | 71.75 |
+| Mean | — | 5.209708 | 1.193958 | 0.000199 | 70.80 |
+| Minimum | — | 1.280729 | 1.738542 | 0.000208 | 72.61 |
+| Maximum | — | 1.276563 | 1.782104 | 0.000247 | 70.83 |
 
 Input columns store totals and extrema during compression. The individual reductions measure metadata access. Build + sum includes ingestion and the first lookup. The native file reader and the Python batch iterator have different costs.
 
@@ -76,7 +78,8 @@ Input columns store totals and extrema during compression. The individual reduct
   packs directly into independent segments. Both streaming constructors
   accept an optional `rows_hint` for the segment directory.
 - The output pool retains at most one large vector until the next compatible
-  evaluation. Call `vt.clear_output_cache()` to release unused storage.
+  evaluation. Compressed streams also recycle released full-segment buffers
+  in a bounded pool. Call `vt.clear_output_cache()` to clear both pools.
   Borrowed NumPy, PyTorch and Arrow views retain their owners.
 
 ```python
@@ -113,7 +116,11 @@ acceptance checks return a nonzero exit status. See the
 The native reader expects a stable file for each column. It partitions reads
 by byte length. A missing row hint does not imply an unknown file length.
 For producers without a known length, use `from_batches` and see the
-[iterator measurements](benchmarks/hint-trials.json).
+[iterator measurements](benchmarks/hint-trials.json). To diagnose ingestion
+latency, run [profile_batches.py](benchmarks/profile_batches.py) with the same
+Rayon configuration. The [diagnostic samples](benchmarks/batch-profile.json)
+time the unchanged file producer alone and a stream of resident NumPy slices
+separately. Neither timing replaces the end-to-end batch check.
 
 Tensor sums use Neumaier compensation by default. Set `high_precision=False`
 to select ordinary summation and Welford variance. The precision option does

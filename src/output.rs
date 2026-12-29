@@ -29,6 +29,7 @@ impl Drop for Owner {
 
 #[pyfunction]
 pub fn clear_output_cache() {
+    crate::storage::arena::clear_cache();
     if let Ok(mut slot) = SLOT.lock() {
         *slot = Vec::new();
     }

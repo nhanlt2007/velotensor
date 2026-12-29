@@ -29,6 +29,56 @@ impl Packed {
             };
             a.1 += n;
         };
+        // A shared bitmap gives the original row for both columns at once.
+        // Keep the dense accumulator bounded and retain the general hash path
+        // for nulls, sparse domains, delta coding and independent masks.
+        if let (Some((keys, mask)), Some((values, selected))) = (&key.view, &self.view)
+            && Arc::ptr_eq(mask, selected)
+            && !keys.delta
+            && !values.delta
+            && keys.nulls.is_empty()
+            && values.nulls.is_empty()
+            && let Some((lo, hi)) = keys.extrema
+            && hi.abs_diff(lo) < 8192
+            && self.len >= 16384
+        {
+            let width = hi.abs_diff(lo) as usize + 1;
+            let empty = || vec![(0i128, 0usize); width];
+            let groups = mask
+                .bits
+                .par_chunks(4)
+                .enumerate()
+                .with_min_len(1024)
+                .fold(empty, |mut bins, (block, words)| {
+                    let (k, kb) = keys.segment(block);
+                    let (v, vb) = values.segment(block);
+                    let kh = k.headers[kb];
+                    let vh = v.headers[vb];
+                    for (j, &word) in words.iter().enumerate() {
+                        let mut rest = word;
+                        while rest != 0 {
+                            let i = 64 * j + rest.trailing_zeros() as usize;
+                            rest &= rest - 1;
+                            let index = (k.code(kh, i) - lo) as usize;
+                            combine(&mut bins[index], (v.code(vh, i) as i128, 1));
+                        }
+                    }
+                    bins
+                })
+                .reduce(empty, |mut bins, other| {
+                    for (a, b) in bins.iter_mut().zip(other) {
+                        combine(a, b);
+                    }
+                    bins
+                });
+            let (keys, (totals, counts)) = groups
+                .into_iter()
+                .enumerate()
+                .filter(|(_, (_, n))| *n > 0)
+                .map(|(i, pair)| (lo + i as i64, pair))
+                .unzip();
+            return Ok((keys, totals, counts));
+        }
         let groups = (0..self.blocks())
             .into_par_iter()
             .with_min_len(1024)
