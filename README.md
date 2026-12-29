@@ -25,45 +25,45 @@ Inputs must be aligned native float64 arrays of matching shape.
 <!-- results:start -->
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 8
 
-Host load average (one minute) at start and finish was 5.76 and 49.84 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
+Host load average (one minute) at start and finish was 9.19 and 8.29 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
 
 6,400 timed trials, 100 per case. Tables show median wall time for 10,000,000 rows or 20,000,000 elements for fused math. All file comparisons use the same parallel `vt.file_batches` iterator. Build includes file opening, reads and frame construction. The gates also check VeloTensor’s direct file reader without a hint. Both paths must pass.
 
-An additional 600 trials cover sequential `np.fromfile` and direct reads. The sequential controls use the original Python producer.
+An additional 600 trials cover sequential `np.fromfile` and direct reads. Direct reads run immediately after parallel builds on the same files. The sequential controls use the original Python producer.
 
 | Build control | Median ms | Peak RSS MB |
 |---|---:|---:|
-| Sequential pandas | 38.213479 | 349.54 |
-| Sequential Polars | 38.758104 | 319.90 |
-| Sequential VeloTensor | 61.394166 | 83.10 |
-| Sequential VeloTensor with hint | 71.485937 | 81.84 |
-| Direct from_files | 10.923209 | 78.27 |
-| Direct from_files with hint | 10.664500 | 79.23 |
+| Sequential pandas | 22.007250 | 351.78 |
+| Sequential Polars | 21.498251 | 321.21 |
+| Sequential VeloTensor | 20.607125 | 83.26 |
+| Sequential VeloTensor with hint | 21.397188 | 81.99 |
+| Direct from_files | 4.627562 | 77.45 |
+| Direct from_files with hint | 4.629688 | 76.63 |
 
 | Acceptance check | Measured | Required | Status |
 |---|---|---|---|
-| Batch build | iterator 3.8430 ms · native 10.9232 ms · slower path 0.70× Polars | ≤12 ms and ≥1.6× | ❌ Miss |
-| NumPy float64 view | 0.000702 ms · shared storage | ≤1.5 ms | ✅ Pass |
-| Build peak RSS | 78.27 MB · 78.96% / 77.16% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
-| Scaled expression | 2.9032 ms · 5.33× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ❌ Miss |
-| Filter + group sum | 5.7986 ms · 2.36× Polars | ≤18 ms and faster than Polars | ✅ Pass |
-| Slowest metadata lookup | 0.000148 ms | ≤0.001 ms | ✅ Pass |
+| Batch build | iterator 4.8385 ms · native 4.6276 ms · slower path 1.76× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
+| NumPy float64 view | 0.000766 ms · shared storage | ≤1.5 ms | ✅ Pass |
+| Build peak RSS | 77.45 MB · 79.57% / 77.66% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
+| Scaled expression | 3.3079 ms · 5.55× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
+| Filter + group sum | 2.6777 ms · 3.63× Polars | ≤18 ms and faster than Polars | ✅ Pass |
+| Slowest metadata lookup | 0.000162 ms | ≤0.001 ms | ✅ Pass |
 
 RSS savings compare against pandas and Polars, in that order. The NumPy view check borrows an existing vector. Building a compressed frame is separate.
 
 | Workload | NumPy ms | pandas ms | Polars ms | VeloTensor ms | VT peak MB |
 |---|---:|---:|---:|---:|---:|
-| Scaled expression | 15.486626 | — | — | 2.903208 | 677.27 |
-| Combined expression | 32.727646 | — | — | 5.610959 | 677.28 |
-| NumPy view | 0.000010 | — | — | 0.000702 | 116.88 |
-| Resident frame | — | 0.020417 | 0.010459 | 2.792437 | 313.62 |
-| File batches | — | 7.984459 | 7.690833 | 3.843000 | 77.43 |
-| File build + sum | — | 9.047688 | 8.447249 | 3.630625 | 76.32 |
-| Filter + group sum | — | 19.082687 | 13.664292 | 5.798604 | 88.98 |
-| Sum | — | 0.943583 | 0.883792 | 0.000139 | 73.94 |
-| Mean | — | 3.464125 | 0.910083 | 0.000134 | 73.97 |
-| Minimum | — | 0.930604 | 1.169750 | 0.000142 | 73.94 |
-| Maximum | — | 0.939563 | 1.172333 | 0.000148 | 74.22 |
+| Scaled expression | 18.350687 | — | — | 3.307855 | 677.99 |
+| Combined expression | 40.902604 | — | — | 6.149562 | 677.59 |
+| NumPy view | 0.000011 | — | — | 0.000766 | 117.06 |
+| Resident frame | — | 0.021312 | 0.011645 | 3.309709 | 323.62 |
+| File batches | — | 8.629167 | 8.529730 | 4.838480 | 76.92 |
+| File build + sum | — | 10.507437 | 9.985854 | 4.357959 | 78.86 |
+| Filter + group sum | — | 24.249896 | 9.706979 | 2.677709 | 83.25 |
+| Sum | — | 1.151417 | 1.093063 | 0.000145 | 73.91 |
+| Mean | — | 3.951354 | 1.191646 | 0.000146 | 73.58 |
+| Minimum | — | 1.122291 | 1.407333 | 0.000161 | 73.60 |
+| Maximum | — | 1.221875 | 1.356042 | 0.000162 | 74.19 |
 
 Input columns store totals and extrema during compression. The individual reductions measure metadata access. Build + sum includes ingestion and the first lookup. The parallel iterator yields NumPy views to pandas and Polars. VeloTensor compresses the same column buffers directly inside reader workers.
 

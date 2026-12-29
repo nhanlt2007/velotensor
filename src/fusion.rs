@@ -380,40 +380,61 @@ unsafe fn stream_line(x: *const f64, y: *const f64, z: *const f64, d: *mut f64, 
     // SAFETY: the caller supplies 16 readable elements per input and
     // 16 writable elements at d. The stores cover exactly 128 bytes.
     unsafe {
-        // Signal streaming access for both inputs and outputs. Each pair
-        // consumes four f64s. Keeping loads explicit lets the CPU avoid
-        // evicting unrelated data during large one-pass evaluations.
-        #[inline(always)]
-        unsafe fn load_line(p: *const f64) -> [float64x2_t; 8] {
-            let (a, b, c, d, e, f, g, h);
-            // SAFETY: p spans one complete line guaranteed by the caller.
-            unsafe {
-                std::arch::asm!(
-                    "ldnp q0, q1, [{src}]",
-                    "ldnp q2, q3, [{src}, #32]",
-                    "ldnp q4, q5, [{src}, #64]",
-                    "ldnp q6, q7, [{src}, #96]",
-                    src=in(reg)p,
-                    out("v0")a, out("v1")b, out("v2")c, out("v3")d,
-                    out("v4")e, out("v5")f, out("v6")g, out("v7")h,
-                    options(nostack,readonly,preserves_flags)
-                );
-            }
-            [a, b, c, d, e, f, g, h]
-        }
-        let roots = load_line(z).map(|v| vsqrtq_f64(v));
-        let products = load_line(x).map(|v| vmulq_n_f64(v, scale));
-        let addends = load_line(y);
-        let out: [_; 8] =
-            std::array::from_fn(|i| vdivq_f64(vaddq_f64(products[i], addends[i]), roots[i]));
+        // Issue square roots first so independent product and add chains
+        // can execute during their latency. Keep all lanes in registers.
         std::arch::asm!(
-            "stnp q0, q1, [{dst}]",
-            "stnp q2, q3, [{dst}, #32]",
-            "stnp q4, q5, [{dst}, #64]",
-            "stnp q6, q7, [{dst}, #96]",
-            dst=in(reg)d,
-            in("v0")out[0], in("v1")out[1], in("v2")out[2], in("v3")out[3],
-            in("v4")out[4], in("v5")out[5], in("v6")out[6], in("v7")out[7],
+            "ldp q0, q1, [{z}, #0]",
+            "ldp q2, q3, [{z}, #32]",
+            "ldp q4, q5, [{z}, #64]",
+            "ldp q6, q7, [{z}, #96]",
+            "fsqrt v0.2d, v0.2d",
+            "fsqrt v1.2d, v1.2d",
+            "fsqrt v2.2d, v2.2d",
+            "fsqrt v3.2d, v3.2d",
+            "fsqrt v4.2d, v4.2d",
+            "fsqrt v5.2d, v5.2d",
+            "fsqrt v6.2d, v6.2d",
+            "fsqrt v7.2d, v7.2d",
+            "ldp q8, q9, [{x}, #0]",
+            "ldp q10, q11, [{x}, #32]",
+            "ldp q12, q13, [{x}, #64]",
+            "ldp q14, q15, [{x}, #96]",
+            "fmul v8.2d, v8.2d, v24.2d",
+            "fmul v9.2d, v9.2d, v24.2d",
+            "fmul v10.2d, v10.2d, v24.2d",
+            "fmul v11.2d, v11.2d, v24.2d",
+            "fmul v12.2d, v12.2d, v24.2d",
+            "fmul v13.2d, v13.2d, v24.2d",
+            "fmul v14.2d, v14.2d, v24.2d",
+            "fmul v15.2d, v15.2d, v24.2d",
+            "ldp q16, q17, [{y}, #0]",
+            "ldp q18, q19, [{y}, #32]",
+            "ldp q20, q21, [{y}, #64]",
+            "ldp q22, q23, [{y}, #96]",
+            "fadd v8.2d,v8.2d,v16.2d",
+            "fadd v9.2d,v9.2d,v17.2d",
+            "fadd v10.2d,v10.2d,v18.2d",
+            "fadd v11.2d,v11.2d,v19.2d",
+            "fadd v12.2d,v12.2d,v20.2d",
+            "fadd v13.2d,v13.2d,v21.2d",
+            "fadd v14.2d,v14.2d,v22.2d",
+            "fadd v15.2d,v15.2d,v23.2d",
+            "fdiv v8.2d,v8.2d,v0.2d",
+            "fdiv v9.2d,v9.2d,v1.2d",
+            "fdiv v10.2d,v10.2d,v2.2d",
+            "fdiv v11.2d,v11.2d,v3.2d",
+            "fdiv v12.2d,v12.2d,v4.2d",
+            "fdiv v13.2d,v13.2d,v5.2d",
+            "fdiv v14.2d,v14.2d,v6.2d",
+            "fdiv v15.2d,v15.2d,v7.2d",
+            "stnp q8,q9, [{d}, #0]",
+            "stnp q10,q11, [{d}, #32]",
+            "stnp q12,q13, [{d}, #64]",
+            "stnp q14,q15, [{d}, #96]",
+            x=in(reg)x,y=in(reg)y,z=in(reg)z,d=in(reg)d,
+            in("v24")vdupq_n_f64(scale),out("v0")_,out("v1")_,out("v2")_,out("v3")_,out("v4")_,out("v5")_,out("v6")_,out("v7")_,
+            out("v8")_,out("v9")_,out("v10")_,out("v11")_,out("v12")_,out("v13")_,out("v14")_,out("v15")_,
+            out("v16")_,out("v17")_,out("v18")_,out("v19")_,out("v20")_,out("v21")_,out("v22")_,out("v23")_,
             options(nostack,preserves_flags)
         );
     }

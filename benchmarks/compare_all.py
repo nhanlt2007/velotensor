@@ -31,6 +31,7 @@ def measure():
         os.environ.pop(name, None)
     import bench_phase1 as tensor
     import bench_phase2 as frame
+    import check_hint
 
     results = {}
     meta = dict(system=platform.system(), arch=platform.machine(), python=platform.python_version(),
@@ -53,11 +54,14 @@ def measure():
                 record = json.loads(subprocess.check_output([sys.executable, *args], env=env))
                 if "check" in record:
                     record["check"] = [None if np.isnan(v) else v for v in record["check"]]
+                record["load_after"] = os.getloadavg()[0]
                 row[label] = record
                 print(name, task, label, "p50 %.6f ms peak %.3f MB" %
                       (np.median(record["times"]), record["peak"]), flush=True)
             validate_row(name, task, row)
             results[name][task] = row
+            if name == "files" and task == "build":
+                check_hint.measure_controls(env["VT_DATA"])
     for name in ("tensor", "borrow", "resident"):
         suite(name)
     with tempfile.TemporaryDirectory() as directory:
@@ -68,8 +72,6 @@ def measure():
         dim["rate"].tofile(Path(directory)/"rate")
         del source, dim
         suite("files")
-    import check_hint
-    check_hint.main()
     meta["load_end"] = os.getloadavg()[0]
     payload = dict(meta=meta, suites=results)
     payload["acceptance"] = gates(results)
@@ -171,7 +173,7 @@ def render(check):
               "Build includes file opening, reads and frame construction. The gates also check "
               "VeloTensor’s direct file reader without a hint. Both paths must pass.", "",
               f"An additional {6*REPS} trials cover sequential `np.fromfile` and direct reads. "
-              "The sequential controls use the original Python producer.", "",
+              "Direct reads run immediately after parallel builds on the same files. The sequential controls use the original Python producer.", "",
               "| Build control | Median ms | Peak RSS MB |",
               "|---|---:|---:|"]
     for key, title in (("pandas", "Sequential pandas"), ("polars", "Sequential Polars"),
