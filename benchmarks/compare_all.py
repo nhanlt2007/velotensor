@@ -254,7 +254,15 @@ def render(check):
             path.write_text(text, encoding="utf-8")
     print(f"Verified {count:,} trials.")
     for row in verdict:
-        print("PASS" if row[-1] else "FAIL", *row[:-1])
+        # Keep CLI logs portable when Windows redirects stdout to a legacy
+        # code page. Markdown and the recorded gate values stay in UTF-8.
+        text = " ".join(row[:-1])
+        if sys.stdout.encoding:
+            try:
+                text.encode(sys.stdout.encoding)
+            except UnicodeEncodeError:
+                text = text.translate(str.maketrans({"≤": "<=", "≥": ">=", "×": "x", "·": "-"}))
+        print("PASS" if row[-1] else "FAIL", text)
     return all(row[-1] for row in verdict)
 
 
