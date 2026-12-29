@@ -1,0 +1,15 @@
+/.cargo-local/
+/.rust-local/
+/.cache/
+/.rustup.sh
+/.venv/
+/target/
+*.so
+*.pyd
+__pycache__/
+.pytest_cache/
+/benchmarks/phase*.txt
+/benchmarks/phase*.json
+/dist/
+.env
+.DS_Store

@@ -1,0 +1,110 @@
+import math
+
+import numpy as np
+import pytest
+import velotensor as vt
+
+
+def check(actual, expected):
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12, equal_nan=True)
+
+
+@pytest.mark.parametrize("formula", [
+    lambda m,a,b,c: (a*2.5+b)/m.sqrt(c),
+    lambda m,a,b,c: (a+b)*(c-a),
+    lambda m,a,b,c: (a-b)/(c+1),
+    lambda m,a,b,c: a+b*c-2,
+    lambda m,a,b,c: (1-a)*(2+b),
+    lambda m,a,b,c: 5/(a+b+c),
+    lambda m,a,b,c: m.sqrt(a*b+c),
+    lambda m,a,b,c: m.exp(a-b)*c,
+    lambda m,a,b,c: m.log(a+b)-c,
+    lambda m,a,b,c: m.abs(a-b)*m.sqrt(c),
+    lambda m,a,b,c: m.exp(m.log(a)+b),
+    lambda m,a,b,c: m.sqrt(m.abs(a-b)),
+    lambda m,a,b,c: m.log(m.sqrt(b)+c),
+    lambda m,a,b,c: m.exp(-a/b)+c,
+    lambda m,a,b,c: (a/b)/(b/c),
+    lambda m,a,b,c: (3*a-1)/(4*b+2),
+    lambda m,a,b,c: m.abs(1-a*b)+c,
+    lambda m,a,b,c: (a+1)*(b+2)*(c+3),
+    lambda m,a,b,c: m.log(1+m.exp(a-b)),
+    lambda m,a,b,c: m.sqrt(a*a+b*b+c*c),
+    lambda m,a,b,c: (m.exp(a)+m.exp(b))/m.exp(c),
+    lambda m,a,b,c: m.abs(m.log(a*b/c)),
+    lambda m,a,b,c: m.sqrt(1+m.abs(a*b-c))/(b+0.25),
+    lambda m,a,b,c: m.log(a+1)*m.exp(b-1)-m.sqrt(c),
+])
+def test_compound(formula):
+    xs = np.random.default_rng(17).uniform(.1, 2, (3, 65539))
+    check(formula(vt, *map(vt.array, xs)).eval(), formula(np, *xs))
+
+
+@pytest.mark.parametrize("view", [
+    np.arange(23.)[::-2], np.arange(24.).reshape(4, 6).T,
+    np.arange(63.).reshape(7, 9)[::-2, 1::3], np.broadcast_to(np.arange(4.), (3,4)),
+    np.array(3.), np.empty((2, 0, 4)),
+])
+def test_views(view):
+    actual = np.asarray((vt.array(view)+1).sqrt())
+    assert actual.shape == view.shape
+    check(actual, np.sqrt(view+1))
+
+
+def test_late_read_and_shared_node():
+    x = np.arange(50.)
+    y = vt.array(x[::2]) + 1
+    expr = y*y-y
+    x[:] = 6
+    result = expr.eval()
+    check(result, np.full(25, 42.))
+    x[:] = 0
+    check(result, np.full(25, 42.))
+    check(expr.eval(), np.zeros(25))
+
+
+def test_reductions():
+    a, b = np.random.default_rng(3).normal(size=(2, 100003))
+    x = vt.array(a)*2+b
+    y = a*2+b
+    for f in ("sum", "var", "mean"):
+        check(getattr(x, f)(), getattr(y, f)())
+    check(x.dot(b), np.dot(y, b))
+    check(vt.precise_sum([1e16, 1., -1e16]), 1.)
+
+
+def test_empty():
+    x = vt.array([])
+    assert x.sum() == x.precise_sum() == x.dot(x) == 0
+    assert math.isnan(x.mean()) and math.isnan(x.var())
+
+
+def test_nonfinite():
+    a = np.array([np.nan, np.inf, -np.inf, -1., 0., -0., 1000.])
+    with np.errstate(all="ignore"):
+        for f in ("sqrt", "log", "exp", "abs"):
+            check(getattr(vt,f)(a).eval(), getattr(np,f)(a))
+        check((1/vt.array(a)).eval(), 1/a)
+    assert math.isnan(vt.sum(a))
+    assert vt.precise_sum([np.inf, 2]) == np.inf
+    assert math.isnan(vt.var([np.inf]))
+
+
+def test_shape_mismatch():
+    with pytest.raises(ValueError, match="shape"):
+        (vt.array([1,2])+vt.array([1])).eval()
+
+
+@pytest.mark.filterwarnings("ignore:Setting the dtype on a NumPy array:DeprecationWarning")
+def test_dtype_changed():
+    values = np.ones(10)
+    expr = vt.array(values) + 1
+    values.dtype = np.uint8
+    with pytest.raises(ValueError, match="dtype"):
+        expr.eval()
+
+
+def test_tile_boundaries():
+    for length in (1, 63, 64, 65, 32767, 32768, 32769):
+        a = np.arange(length * 2.)[::-2]
+        check((vt.array(a) * 2 + 3).eval(), a * 2 + 3)

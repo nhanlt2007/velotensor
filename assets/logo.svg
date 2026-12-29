@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-labelledby="title desc">
+  <title id="title">VeloTensor</title>
+  <desc id="desc">A folded teal and violet V formed from parallel lanes on a midnight tile.</desc>
+  <defs>
+    <linearGradient id="fold" x2="0.3" y2="1">
+      <stop stop-color="#c6b8ff"/><stop offset="1" stop-color="#7457f2"/>
+    </linearGradient>
+    <linearGradient id="lane" x1="0.7" y1="0" x2="0.2" y2="1">
+      <stop stop-color="#9fffe0"/><stop offset="1" stop-color="#10c8bb"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" rx="36" fill="#10152e"/>
+  <path fill="url(#fold)" d="M18 39h36l42 87H60z"/>
+  <path fill="#4835ac" d="M60 126l18-37 18 37z"/>
+  <path fill="url(#lane)" d="M60 126l46-96h36l-46 96z"/>
+  <path fill="#10152e" d="M116 30h4l-27 56h-4zm13 0h4l-18 37h-4z"/>
+  <path fill="#a7f8ec" d="M70 30h21L80.5 52z"/>
+</svg>

@@ -1,0 +1,179 @@
+import operator
+
+import numpy as np
+import pytest
+import velotensor as vt
+
+
+@pytest.mark.parametrize("encoding", ["packed", "delta"])
+@pytest.mark.parametrize("n", [0, 1, 255, 256, 257, 10003])
+def test_round_trip(encoding, n):
+    x = np.random.default_rng(n).integers(-(2**63), 2**63, n, dtype=np.int64)[::-1]
+    frame = vt.DataFrame({"x": x}, encodings={"x": encoding})
+    assert frame["x"].encoding == encoding
+    assert len(frame) == n
+    np.testing.assert_array_equal(frame["x"].to_numpy(), x)
+    assert frame["x"].sum() == sum(map(int, x))
+    if n:
+        assert frame["x"].mean() == pytest.approx(sum(map(int, x))/n)
+    else:
+        assert np.isnan(frame["x"].mean())
+
+
+def test_compression_and_ownership():
+    x = np.arange(1024) + 1700000000
+    df = vt.DataFrame({"x": x, "y": x % 4}, encodings={"x": "delta"})
+    assert df.nbytes < x.nbytes//4
+    x[:] = 0
+    assert df["x"].to_numpy()[0] == 1700000000
+
+
+@pytest.mark.parametrize("op,fn", [
+    (">", operator.gt), (">=", operator.ge), ("<", operator.lt),
+    ("<=", operator.le), ("==", operator.eq), ("!=", operator.ne),
+])
+def test_filter(op, fn):
+    x = np.arange(999)
+    df = vt.DataFrame({"x": x, "k": x % 7}, encodings={"x": "delta"})
+    out = df.filter("k", op, 3)
+    assert out["x"].encoding == "delta"
+    np.testing.assert_array_equal(out["x"].to_numpy(), x[fn(x % 7, 3)])
+
+
+@pytest.mark.parametrize("op", ["sum", "count", "min", "max", "mean"])
+def test_groups(op):
+    pd = pytest.importorskip("pandas")
+    x = np.arange(550001)
+    data = {"k": x % 23 - 10, "x": x, "y": 5 - x % 127}
+    spec = {"x": op, "y": "mean"}
+    expected = pd.DataFrame(data).groupby("k").agg(spec).reset_index()
+    result = vt.groupby(vt.DataFrame(data, encodings={"x": "delta"}), "k").agg(spec)
+    for k in expected:
+        np.testing.assert_allclose(result[k], expected[k], rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("window", [1, 2, 64, 257, 1000000])
+def test_windows(window):
+    pd = pytest.importorskip("pandas")
+    x = np.random.default_rng(20).integers(-300, 300, 263019)
+    frame = vt.DataFrame({"x": x}, encodings={"x": "delta"})
+    actual = vt.rolling(frame["x"], window)
+    ref = pd.Series(x).rolling(window)
+    np.testing.assert_allclose(actual.mean(), ref.mean(), atol=1e-12)
+    for ddof in [0, 1]:
+        np.testing.assert_allclose(actual.std(ddof), ref.std(ddof=ddof), atol=1e-9)
+    np.testing.assert_allclose(frame.rolling(window).mean()["x"], actual.mean())
+
+
+def test_integer_extremes():
+    hi, lo = 2**63-1, -(2**63)
+    df = vt.DataFrame({"x": [hi, hi-1, lo, lo+1], "k": [0, 0, 1, 1]})
+    np.testing.assert_allclose(df["x"].rolling(2).std(0), [np.nan, .5, (hi-1-lo)/2, .5])
+    assert df.groupby("k").agg({"x": "sum"})["x"].tolist() == [2*hi-1, 2*lo+1]
+
+
+@pytest.mark.parametrize("how", ["left", "inner"])
+@pytest.mark.parametrize("keys", [[], [0, 1], [1, 1, 2, 3, 3]])
+def test_joins(keys, how):
+    pd = pytest.importorskip("pandas")
+    left = {"k": np.arange(777) % 6, "x": np.arange(777)}
+    right = {"k": np.array(keys, dtype=np.int64), "x": np.arange(len(keys))*7}
+    expected = pd.DataFrame(left).merge(pd.DataFrame(right), how=how, on="k", suffixes=("", "_right"))
+    a, b = [vt.DataFrame(data, encodings={"x": "delta"}) for data in (left, right)]
+    actual = a.join(b, "k", how)
+    assert actual.columns == tuple(expected.columns)
+    for k, col in actual.to_dict().items():
+        np.testing.assert_allclose(np.ma.asarray(col, dtype=float).filled(np.nan), expected[k])
+    assert actual["x_right"].sum() == expected["x_right"].sum()
+
+
+def test_nulls_and_empty_groups():
+    a = vt.DataFrame({"k": [0, 1, 2, 1]})
+    b = vt.DataFrame({"k": [1, 2], "x": [5, 8]})
+    out = a.join(b, "k", "left")
+    assert out["x"].to_numpy().tolist() == [None, 5, 8, 5]
+    assert out["x"].mean() == 6
+    assert out.groupby("k").agg({"x": "min"})["x"].tolist() == [None, 5, 8]
+    assert out.groupby("k").agg({"x": "count"})["x"].tolist() == [0, 2, 1]
+    np.testing.assert_allclose(out["x"].rolling(2).mean(), [np.nan, np.nan, 6.5, 6.5])
+    assert len(out.filter("x", "!=", 5)) == 1
+    assert not len(out.filter("k", ">", 42).groupby("x").agg({"k": "sum"})["k"])
+
+
+def test_errors():
+    for data in ({"x": [1.5]}, {"x": [[1]]}, {"x": ["a"]}):
+        with pytest.raises(TypeError):
+            vt.DataFrame(data)
+    with pytest.raises(OverflowError):
+        vt.DataFrame({"x": np.array([2**63], dtype=np.uint64)})
+    with pytest.raises(ValueError):
+        vt.DataFrame({"x": [1], "y": []})
+    a = vt.DataFrame({"k": [1], "x": [2]})
+    with pytest.raises(ValueError):
+        a.rolling(0)
+    with pytest.raises(ValueError):
+        a.filter("x", "bad", 1)
+    with pytest.raises(ValueError):
+        a.join(a, "k", how="outer")
+    with pytest.raises(ValueError):
+        a.groupby("k").agg({"x": "bad"})
+
+
+@pytest.mark.parametrize("width", [0, 1, 3, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 32, 63])
+def test_bitmap_widths(width):
+    x = np.random.default_rng(width).integers(0, 1 << width, 8191, dtype=np.int64)
+    x[::256] = 0
+    x[1::256] = (1 << width) - 1
+    y = np.arange(len(x)) - 4500
+    df = vt.DataFrame({"x": x, "y": y}, encodings={"y": "delta"})
+    bound = (1 << width)//3
+    selected = df.filter("x", ">=", bound)
+    np.testing.assert_array_equal(selected["y"].to_numpy(), y[x >= bound])
+    subset = selected.filter("y", "<", 234).filter("x", "!=", 2)
+    mask = (x >= bound) & (y < 234) & (x != 2)
+    np.testing.assert_array_equal(subset["x"].to_numpy(), x[mask])
+    assert subset["y"].sum() == y[mask].sum()
+
+
+def test_stream_ingestion():
+    x = np.arange(10003)
+    parts = np.split(x, [0, 11, 255, 256, 257, 5000, 5000])
+    df = vt.DataFrame.from_batches(({"t": p, "k": p % 5} for p in parts),
+                                   encodings={"t": "delta"})
+    np.testing.assert_array_equal(df["t"].to_numpy(), x)
+    np.testing.assert_array_equal(df["k"].to_numpy(), x % 5)
+    assert df.nbytes == vt.DataFrame({"t": x, "k": x % 5}, encodings={"t": "delta"}).nbytes
+    assert len(vt.DataFrame.from_batches([])) == 0
+    with pytest.raises(ValueError):
+        vt.DataFrame.from_batches([{"x": [1]}, {"y": [1]}])
+    with pytest.raises(ValueError):
+        vt.DataFrame.from_batches([{"x": [1], "y": []}])
+
+
+@pytest.mark.parametrize("how", ["inner", "left"])
+@pytest.mark.parametrize("keys", [[-5, -3, -2, 0, 1, 2], [-5, -5, 0, 2], [-(2**63), 2**63-1, 0]])
+def test_view_joins_and_aggregates(how, keys):
+    pd = pytest.importorskip("pandas")
+    x = np.arange(140019)
+    data = {"t": x, "k": x % 11 - 5}
+    dim = {"k": np.array(keys, dtype=np.int64), "rate": np.arange(len(keys))*5}
+    df = vt.DataFrame(data, encodings={"t": "delta"}).filter("k", "!=", 4)
+    right = vt.DataFrame(dim, encodings={"rate": "delta"})
+    out = df.join(right, "k", how)
+    ref = pd.DataFrame(data).query("k != 4").merge(pd.DataFrame(dim), on="k", how=how)
+    for name, col in out.to_dict().items():
+        np.testing.assert_allclose(np.ma.asarray(col, dtype=float).filled(np.nan), ref[name])
+    sub = out.filter("rate", ">=", 5)
+    expected = ref[ref.rate >= 5]
+    np.testing.assert_array_equal(sub["t"].to_numpy(), expected.t)
+    np.testing.assert_allclose(sub["t"].rolling(7).mean(), expected.t.rolling(7).mean())
+    np.testing.assert_array_equal(sub.groupby("k").agg({"t": "sum"})["t"],
+                                  expected.groupby("k").t.sum())
+
+
+def test_nullable_dimension():
+    dim = vt.DataFrame({"k": [-2, -1, 0]}).join(
+        vt.DataFrame({"k": [0], "attr": [99]}), "k", "left")
+    df = vt.DataFrame({"k": [-1, -1, 0, 1, 2]})
+    assert df.join(dim, "k", "inner")["attr"].to_numpy().tolist() == [None, None, 99]
+    assert df.join(dim, "k", "left")["attr"].to_numpy().tolist() == [None, None, 99, None, None]
