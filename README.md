@@ -107,16 +107,24 @@ constructors still reject floating and masked data. Tensor reductions propagate
 NaN and infinity. Neumaier improves summation accuracy but does not guarantee
 a correctly rounded result for every input.
 
-### Current Fused Math measurement
+### Replacement audit on `438824f`
+
+The [dispatch audit](benchmarks/RESULTS.md#replacement_readiness) returned
+`READY_FOR_CORE` with 0 compatibility delegates invoked across
+8 native workloads and 1 cached lookup.
+The audit also checks snapshot edits and exercises the fallback adapters
+separately. Run `python tests/test_replacement_audit.py` with the benchmark
+dependencies installed to check dispatch without timing any workloads.
 
 On Apple M5 Pro with 6 Rayon threads, the median over 100 runs of
 `(a * 2.5 + b) / sqrt(c)` on 20 million float64 elements was
-**2.424562 ms** versus **13.655126 ms** in NumPy (5.6320×).
-The [audit](benchmarks/RESULTS.md#compute-matrix) recorded **6/6 VIP** and
-**9/10 overall** on this host. The 5.8× goal remains open.
-This is a warm measurement with recycled output storage. Each call reads all
-inputs and recomputes the result. The allocation audit detected no additional
-full-size tensor. The streaming kernel is specific to Apple Silicon on macOS.
+**2.441688 ms** versus **13.912437 ms** in NumPy (5.697878×).
+The [compute matrix](benchmarks/RESULTS.md#compute-matrix) recorded **6/6 VIP** and
+**9/10 overall**. Reaching 5.8× with this NumPy baseline would require
+lowering the median by 42.991379 µs.
+Every warm call reads all inputs and recomputes the result using recycled
+output storage. The separate allocation check detected 0 bytes of full-size
+Rust allocations. This streaming kernel targets Apple Silicon on macOS.
 
 ### Reproduce the replacement audit
 

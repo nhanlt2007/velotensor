@@ -9,6 +9,11 @@ def section(data):
              "These are separate runs from the reference suite above. Times are milliseconds. "
              "RSS is decimal MB. Delta is the process high-water mark after timing minus its "
              "pre-warmup high-water mark. Ratios divide the reference median by VeloTensor's.", ""]
+    lines += ["Historical Rayon settings were **7 threads** at `c3be140` and **6 threads** "
+              "at `438824f`. The trial metadata below records the actual setting for each run. "
+              "Changes between those commits include a different worker count.", ""]
+    if "replacement_readiness" in data:
+        lines.extend(readiness_table(data["replacement_readiness"]))
     for name in ("io_parity", "matrix"):
         if name not in data:
             continue
@@ -48,6 +53,50 @@ def section(data):
                              f"{rec['mean_ms']:.6f} | {rec['peak']:.3f} | {rec['delta_mb']:.3f} | {cell} |")
         lines.append("")
         if "targets" in suite:
+            lines += [fused_summary(suite), ""]
             lines += [f"- {label} — {'pass' if ok else 'miss'}" for label, ok in suite["targets"].items()]
             lines.append("")
     return lines
+
+
+def readiness_table(report):
+    rows = report["cases"]
+    lines = ["### replacement_readiness", "",
+             f"`REPLACEMENT_VERDICT: {report['verdict']}` · core `fallback_count={report['fallback_count']}`",
+             "", "| Observed path | Count | Audited workloads or API families |",
+             "|---|---:|---|"]
+    for kind, count in report["counts"].items():
+        names = [f"`{k}`" for k, row in rows.items() if row["kind"] == kind]
+        if count != len(names):
+            raise ValueError(f"inconsistent count for {kind}")
+        lines.append(f"| {kind} | {count} | {', '.join(names)} |")
+    lines += ["", "The [dispatch audit](../tests/test_replacement_audit.py) checks outputs and "
+              "PyO3 calls or native object types. It counts explicit delegation at the Python "
+              "compatibility boundary even with warnings disabled. The core comprises the native "
+              "and cached rows above. The matrix product and `@` form one workload. "
+              "A clean integer column with a metadata request qualifies for cached lookup. "
+              "The mutable shims replace snapshots through Rust edits.", "",
+              "Delegated families are positive controls, excluded from the core count. "
+              "`vt.compat.ufunc` calls a NumPy ufunc. `vt.compat.numpy.*` forwards arbitrary callable "
+              "paths, including the `linalg`, `fft` and `random` aliases. "
+              "`vt.compat.pandas` and `vt.compat.polars` accept callbacks and dotted callable paths "
+              "for operations such as MultiIndex, string or categorical transforms. "
+              "The counts cover families, not individual backend functions.", "",
+              "Explicit conversions (`as_numpy`, `as_pandas`, `as_polars` and their `compat` aliases), "
+              "NumPy array coercion, Torch, Arrow and DLPack bridges use external libraries for "
+              "interchange. They are outside the computational fallback count. "
+              "CSV and Parquet reader fallbacks are listed separately below.", ""]
+    return lines
+
+
+def fused_summary(suite):
+    row = suite["cases"]["scaled"]
+    vt = row["velotensor"]
+    ref = row["numpy"]["p50_ms"]
+    limit = ref / 5.8
+    gap = (vt["p50_ms"] - limit) * 1000
+    return (f"Fused Math on 20M float64 elements reached {ref/vt['p50_ms']:.6f}× NumPy. "
+            f"The 5.8× cutoff is {limit:.9f} ms. The signed gap (VT minus cutoff) is "
+            f"{gap:+.6f} µs. Maximum absolute error was {vt['error']:.6g}. "
+            f"The separate warm allocation check detected {vt['temporary_array_bytes']} bytes "
+            "of full-size Rust allocations with recycled output storage.")

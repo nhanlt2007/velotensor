@@ -57,13 +57,16 @@ def stats(record):
                 delta_mb=record["peak"] - record["setup"])
 
 
-def publish(name, payload):
+def publish(name, payload, *, readiness=None):
     # CI benchmark artifacts are independent of the reference measurements.
     path = HERE / ("trials.json" if not os.getenv("VT_ARTIFACT") else "machine.json")
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     data[name] = payload
     if name == "io_parity":
         data.pop("matrix", None)
+        data.pop("replacement_readiness", None)
+    if readiness is not None:
+        data["replacement_readiness"] = readiness
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, allow_nan=False)+"\n", encoding="utf-8")
     tmp.replace(path)

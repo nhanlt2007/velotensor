@@ -64,8 +64,8 @@ def main():
             rec = json.loads(subprocess.check_output([sys.executable, *args], env=env))
             if task == "scaled":
                 rec["setup"] = rec["peak"] - rec["delta"]
-                if not np.isfinite(rec["error"]):
-                    raise ValueError("non-finite expression error")
+                if not np.isfinite(rec["error"]) or rec["error"] >= 1e-12:
+                    raise ValueError("expression error must be finite and below 1e-12")
             if task == "zero_copy" and not rec["shared"]:
                 raise ValueError("input copied")
             if row:
@@ -126,7 +126,16 @@ def main():
     }
     for label, passed in targets.items():
         print("PASS" if passed else "MISS", label)
-    publish("matrix", dict(meta=meta, cases=cases, targets=targets))
+    # A separate process keeps profiling hooks out of the timed workers.
+    audit = HERE.parent / "tests" / "test_replacement_audit.py"
+    report = json.loads(subprocess.check_output([sys.executable, audit, "--json"]))
+    print("replacement_readiness =", report["counts"])
+    print("fallback_count =", report["fallback_count"])
+    print("REPLACEMENT_VERDICT:", report["verdict"])
+    publish("matrix", dict(meta=meta, cases=cases, targets=targets),
+            readiness=report)
+    if not all(r["ok"] for r in report["cases"].values()):
+        sys.exit(1)
     if not all(list(targets.values())[:6]):
         sys.exit(1)
 
