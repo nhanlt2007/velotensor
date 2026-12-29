@@ -1,7 +1,10 @@
+#[cfg(feature = "allocation-audit")]
+mod audit;
 mod fusion;
+mod output;
 mod storage;
 use fusion::{Binary, Kernel, Plan, Reduction, TensorExpr, Unary};
-use numpy::{IntoPyArray, PyArrayDyn, PyArrayMethods, PyUntypedArrayMethods};
+use numpy::{PyArrayDyn, PyArrayMethods, PyUntypedArrayMethods};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::sync::Arc;
 
@@ -109,7 +112,7 @@ impl Expr {
     }
     fn eval<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, Array>> {
         let (data, shape) = self.run(py, |k| k.eval())?;
-        data.into_pyarray(py).reshape(numpy::IxDyn(&shape))
+        output::export(py, data)?.reshape(numpy::IxDyn(&shape))
     }
     #[pyo3(signature=(op,high_precision=true))]
     fn reduce(&self, py: Python<'_>, op: &str, high_precision: bool) -> PyResult<f64> {
@@ -126,10 +129,14 @@ impl Expr {
 #[pymodule(gil_used = true)]
 fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(storage::frame_bytes, module)?)?;
+    module.add_function(wrap_pyfunction!(storage::arena::read_columns, module)?)?;
     module.add_class::<storage::Column>()?;
     module.add_function(wrap_pyfunction!(storage::extend_batch, module)?)?;
     module.add_class::<storage::ColumnBuilder>()?;
     module.add_function(wrap_pyfunction!(storage::join_columns, module)?)?;
     module.add_function(wrap_pyfunction!(storage::filter_columns, module)?)?;
+    module.add_function(wrap_pyfunction!(output::clear_output_cache, module)?)?;
+    #[cfg(feature = "allocation-audit")]
+    module.add_function(wrap_pyfunction!(audit::count_allocations, module)?)?;
     module.add_class::<Expr>()
 }

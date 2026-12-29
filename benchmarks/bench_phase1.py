@@ -54,6 +54,20 @@ def worker(case, engine):
         ref = formula(np, *(x[s] for x in arrays))
         np.testing.assert_allclose(out[s], ref, rtol=1e-12, atol=1e-12)
         max_error = max(max_error, float(np.max(np.abs(out[s]-ref))))
+    if os.getenv("VT_RAW") and engine == "velotensor":
+        # Separate audit pass after timing. Drop the last result to prime the
+        # one-slot cache. Count Rust allocations across all Rayon threads.
+        from velotensor._core import count_allocations
+        address = out.ctypes.data
+        del out
+        count_allocations(N*8)
+        audited = run()
+        allocated = count_allocations(sys.maxsize)
+        if audited.ctypes.data != address:
+            raise ValueError("audit expected a recycled output")
+        print(json.dumps(dict(times=timings, peak=peak, delta=delta, error=max_error,
+                              temporary_array_bytes=allocated)))
+        return
     if os.getenv("VT_RAW"):
         print(json.dumps(dict(times=timings, peak=peak, delta=delta, error=max_error)))
         return

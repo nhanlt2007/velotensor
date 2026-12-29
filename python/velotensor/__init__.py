@@ -1,7 +1,7 @@
 """Lazy, elementwise float64 expressions. Inputs are read at evaluation time."""
 import numpy as np
 
-from ._core import Expr
+from ._core import Expr, clear_output_cache
 from .bridge import Bridge, from_numpy, from_torch, from_arrow, from_dlpack
 from .frame import DataFrame, Series, groupby, rolling
 

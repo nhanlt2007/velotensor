@@ -1,4 +1,5 @@
 //! Integer blocks are independently decodable. Nulls use a separate sparse-in-length bitmap.
+pub mod arena;
 mod encode;
 mod ops;
 mod selection;
@@ -22,8 +23,10 @@ struct Header {
 
 #[derive(Default)]
 struct Packed {
+    chunks: Vec<arena::CompressedChunk>,
     // Valid only for immutable, unfiltered input columns with no nulls.
     input_sum: Option<i128>,
+    extrema: Option<(i64, i64)>,
     view: Option<(Arc<Packed>, Arc<Selection>)>,
     delta: bool,
     len: usize,
@@ -119,12 +122,13 @@ impl Packed {
         if self.missing(i) {
             return None;
         }
-        let h = self.headers[i / BLOCK];
+        let (src, b) = self.segment(i / BLOCK);
+        let h = src.headers[b];
         let k = i % BLOCK;
         Some(if self.delta {
-            (1..=k).fold(h.first, |v, j| v.wrapping_add(self.code(h, j)))
+            (1..=k).fold(h.first, |v, j| v.wrapping_add(src.code(h, j)))
         } else {
-            self.code(h, k)
+            src.code(h, k)
         })
     }
     fn iter(&self) -> impl Iterator<Item = Option<i64>> + '_ {
@@ -215,7 +219,7 @@ impl Column {
             bytes += mask.bytes();
             p = src;
         }
-        bytes + (p.words.len() + p.nulls.len()) * 8 + p.headers.len() * size_of::<Header>()
+        bytes + p.payload()
     }
     #[getter]
     fn encoding(&self) -> &str {
@@ -257,6 +261,20 @@ impl Column {
                 }
             });
         out.iter().any(|&x| x).then(|| out.into_pyarray(py))
+    }
+    fn min(&self) -> Option<i64> {
+        if self.0.input_sum.is_some() {
+            self.0.extrema.map(|e| e.0)
+        } else {
+            self.0.iter().flatten().min()
+        }
+    }
+    fn max(&self) -> Option<i64> {
+        if self.0.input_sum.is_some() {
+            self.0.extrema.map(|e| e.1)
+        } else {
+            self.0.iter().flatten().max()
+        }
     }
     fn sum(&self) -> i128 {
         self.0.totals().0
@@ -323,48 +341,20 @@ mod tests {
 }
 
 #[pyclass(module = "velotensor._core")]
-pub struct ColumnBuilder(Option<Builder>, usize);
+pub struct ColumnBuilder(Option<arena::Stream>);
 
 #[pymethods]
 impl ColumnBuilder {
     #[new]
     #[pyo3(signature=(delta, rows=0))]
     fn new(delta: bool, rows: usize) -> Self {
-        let mut b = Builder::new(delta);
-        b.data.input_sum = Some(0);
-        Self(Some(b), rows.min(100_000_000))
+        Self(Some(arena::Stream::new(delta, rows)))
     }
     fn finish(&mut self) -> PyResult<Column> {
         self.0
             .take()
-            .map(Builder::finish)
+            .map(arena::Stream::finish)
             .ok_or_else(|| PyValueError::new_err("builder closed"))
-    }
-}
-
-impl ColumnBuilder {
-    fn push_batch(b: &mut Builder, hint: &mut usize, mut xs: &[i64]) {
-        while b.used > 0 && !xs.is_empty() {
-            b.push(Some(xs[0]));
-            xs = &xs[1..];
-        }
-        let boundary = xs.len() / BLOCK * BLOCK;
-        if boundary != 0 {
-            b.data.extend_input(&xs[..boundary]);
-            // Estimate capacity once from observed bits per row. A wrong hint
-            // affects allocation only, never the number of rows consumed.
-            if *hint > b.data.len {
-                let extra = *hint - b.data.len;
-                b.data.headers.reserve_exact(extra.div_ceil(BLOCK));
-                b.data
-                    .words
-                    .reserve_exact((extra * b.data.words.len() / b.data.len).min(16_777_216));
-                *hint = 0;
-            }
-        }
-        for &x in &xs[boundary..] {
-            b.push(Some(x));
-        }
     }
 }
 
@@ -378,22 +368,21 @@ pub fn extend_batch(
     }
     let mut work = Vec::with_capacity(columns.len());
     for (column, input) in columns.iter_mut().zip(&inputs) {
-        let ColumnBuilder(state, hint) = &mut **column;
+        let ColumnBuilder(state) = &mut **column;
         let b = state
             .as_mut()
             .ok_or_else(|| PyValueError::new_err("builder closed"))?;
         let xs = input
             .as_slice()
             .map_err(|_| PyValueError::new_err("expected contiguous int64"))?;
-        work.push((b, hint, xs));
+        work.push((b, xs));
     }
-    let rows = work.first().map_or(0, |(_, _, x)| x.len());
+    let rows = work.first().map_or(0, |(_, x)| x.len());
     if rows >= 16384 && work.len() > 1 {
-        work.into_par_iter()
-            .for_each(|(b, hint, x)| ColumnBuilder::push_batch(b, hint, x));
+        work.into_par_iter().for_each(|(b, x)| b.extend(x));
     } else {
-        for (b, hint, x) in work {
-            ColumnBuilder::push_batch(b, hint, x)
+        for (b, x) in work {
+            b.extend(x)
         }
     }
     Ok(())

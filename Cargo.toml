@@ -21,3 +21,6 @@ bytemuck = "1"
 lto = "fat"
 codegen-units = 1
 opt-level = 3
+
+[features]
+allocation-audit = []

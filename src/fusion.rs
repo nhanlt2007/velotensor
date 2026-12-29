@@ -246,7 +246,42 @@ impl<'a> Kernel<'a> {
         }
     }
     pub fn eval(&self) -> Vec<f64> {
-        let mut out = vec![0.; self.n];
+        let mut out = crate::output::buffer(self.n);
+        // Lower the common affine-over-root DAG to a register-only loop.
+        // Keep separate multiply and add operations for IEEE rounding.
+        if let [
+            Op::Load(a),
+            Op::Const(scale),
+            Op::Two(Binary::Mul, 0, 1),
+            Op::Load(b),
+            Op::Two(Binary::Add, 2, 3),
+            Op::Load(c),
+            Op::One(Unary::Sqrt, 5),
+            Op::Two(Binary::Div, 4, 6),
+        ] = self.plan.ops.as_slice()
+            && let (Some(x), Some(y), Some(z)) = (
+                self.inputs[*a].as_slice(),
+                self.inputs[*b].as_slice(),
+                self.inputs[*c].as_slice(),
+            )
+        {
+            const STRIPE: usize = 4096;
+            out.par_chunks_mut(STRIPE).enumerate().for_each(|(j, s)| {
+                let i = j * STRIPE;
+                let range = i..i + s.len();
+                let (x, y, z) = (&x[range.clone()], &y[range.clone()], &z[range]);
+                let end = s.len() / 64 * 64;
+                for pos in (0..end).step_by(64) {
+                    for k in pos..pos + 64 {
+                        s[k] = (x[k] * scale + y[k]) / z[k].sqrt();
+                    }
+                }
+                for k in end..s.len() {
+                    s[k] = (x[k] * scale + y[k]) / z[k].sqrt();
+                }
+            });
+            return out;
+        }
         out.par_chunks_mut(CHUNK).enumerate().for_each(|(j, s)| {
             self.scan(j * CHUNK, s.len(), |i, x| {
                 s[i..i + x.len()].copy_from_slice(x)

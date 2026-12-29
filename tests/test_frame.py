@@ -222,3 +222,66 @@ def test_unit_delta_batches(step):
     for name, ref in (("a", x), ("b", y)):
         np.testing.assert_array_equal(df[name].to_numpy(), ref)
         assert df[name].sum() == ref.sum()
+
+
+@pytest.mark.parametrize("n", [0, 1, 65535, 65536, 65537, 196611])
+@pytest.mark.parametrize("hint", [0, 1, 999999])
+def test_segmented_inputs(tmp_path, n, hint):
+    rng = np.random.default_rng(19)
+    cols = dict(t=np.arange(n, dtype=np.int64), k=rng.integers(-4, 7, n, dtype=np.int64),
+                value=rng.integers(-2**63, 2**63, n, dtype=np.int64))
+    paths = {k: tmp_path / k for k in cols}
+    for k, x in cols.items():
+        x.tofile(paths[k])
+    opts = dict(encodings={"t": "delta"}, rows_hint=hint)
+    frames = [vt.DataFrame.from_files(paths, **opts),
+              vt.DataFrame.from_batches(({k: memoryview(x[i:i+17001]) for k, x in cols.items()}
+                                         for i in range(0, max(n, 1), 17001)), **opts)]
+    for df in frames:
+        for k, x in cols.items():
+            np.testing.assert_array_equal(df[k].to_numpy(), x)
+            assert df[k].sum() == sum(map(int, x))
+            assert df[k].min() == (x.min() if n else None)
+            assert df[k].max() == (x.max() if n else None)
+        mask = cols["k"] >= 3
+        sub = df.filter("k", ">=", 3)
+        np.testing.assert_array_equal(sub["t"].to_numpy(), cols["t"][mask])
+        assert sub["k"].min() == (cols["k"][mask].min() if mask.any() else None)
+        assert sub["k"].max() == (cols["k"][mask].max() if mask.any() else None)
+
+
+def test_files_errors(tmp_path):
+    a = tmp_path/"a"
+    b = tmp_path/"b"
+    a.write_bytes(bytes(7))
+    with pytest.raises(ValueError):
+        vt.DataFrame.from_files({"a": a})
+    a.write_bytes(bytes(8))
+    b.write_bytes(bytes(16))
+    with pytest.raises(ValueError):
+        vt.DataFrame.from_files({"a": a, "b": b})
+
+
+def test_arrow_batch_buffers():
+    pa = pytest.importorskip("pyarrow")
+    data = pa.array(np.arange(140000, dtype=np.int64)).slice(5)
+    df = vt.DataFrame.from_batches([{"x": data}])
+    np.testing.assert_array_equal(df["x"].to_numpy(), data.to_numpy())
+    with pytest.raises(ValueError):
+        vt.DataFrame.from_batches([{"x": pa.array([1, None])}])
+
+
+def test_large_stream_relational_ops():
+    n = 3*65536+151
+    values = np.arange(n, dtype=np.int64)
+    keys = values % 83
+    df = vt.DataFrame.from_batches(
+        ({"time": values[i:i+65536], "k": keys[i:i+65536]} for i in range(0, n, 65536)),
+        encodings={"time": "delta"})
+    dim = vt.DataFrame({"k": np.arange(55), "val": np.arange(55)*3})
+    matched = df.join(dim, "k", "inner")
+    np.testing.assert_array_equal(matched["time"].to_numpy(), values[keys < 55])
+    grouped = matched.filter("k", ">=", 17).groupby("k").agg({"time": "sum"})
+    np.testing.assert_array_equal(grouped["time"], [values[keys == i].sum() for i in range(17,55)])
+    np.testing.assert_array_equal(df["time"].rolling(7).mean()[6:], values[3:-3])
+    np.testing.assert_array_equal(df.join(dim, "k", "left")["val"].to_numpy().mask, keys >= 55)

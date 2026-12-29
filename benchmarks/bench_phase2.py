@@ -48,6 +48,25 @@ def peak():
 
 
 def worker(engine, task):
+    if task == "zero_copy":
+        a = np.arange(N, dtype=np.float64)
+        if engine == "numpy":
+            wrap = np.asarray
+        else:
+            import velotensor as lib
+            wrap = lib.from_numpy
+        warm = wrap(a)
+        times = []
+        for _ in range(REPS):
+            t = perf_counter_ns()
+            for _call in range(256):
+                wrapped = wrap(a)
+            times.append((perf_counter_ns()-t)/256e6)
+            if not np.shares_memory(np.asarray(wrapped), a):
+                raise ValueError("copy detected")
+            del wrapped
+        print(json.dumps(dict(times=times, peak=peak(), shared=True, check=[len(np.asarray(warm))])))
+        return
     if engine == "pandas":
         import pandas as lib
         def build(x):
@@ -71,7 +90,13 @@ def worker(engine, task):
         if not BATCHED:
             return build(source)
         if engine == "velotensor":
-            return lib.DataFrame.from_batches(batches(), rows_hint=0 if os.getenv("VT_NO_HINT") == "1" else N, encodings={"time": "delta"})
+            opts = dict(encodings={"time": "delta"})
+            if os.getenv("VT_NO_HINT") != "1":
+                opts["rows_hint"] = N
+            if os.getenv("VT_READER") == "native":
+                paths = {k: Path(os.environ["VT_DATA"])/k for k in COLUMNS}
+                return lib.DataFrame.from_files(paths, **opts)
+            return lib.DataFrame.from_batches(batches(), **opts)
         # Fill final int64 columns directly, avoiding concatenation and double buffering.
         arrays = {k: np.empty(N, dtype=np.int64) for k in COLUMNS}
         for i, batch in enumerate(batches()):
@@ -90,8 +115,14 @@ def worker(engine, task):
             return load()
         if task == "build_sum":
             return load()["value"].sum()
-        if task in ("sum", "mean"):
+        if task in ("sum", "mean", "min", "max"):
             return getattr(df["value"], task)()
+        if task == "filter_group":
+            if engine == "pandas":
+                return df[df["value"] >= 250].groupby("key", sort=True)["value"].sum()
+            if engine == "polars":
+                return df.filter(lib.col("value") >= 250).group_by("key").agg(lib.col("value").sum()).sort("key")
+            return df.filter("value", ">=", 250).groupby("key").agg({"value": "sum"})
         if engine == "pandas":
             if task == "filter":
                 return df[df["value"] >= 250]
@@ -121,8 +152,10 @@ def worker(engine, task):
     times = []
     for i in range(REPS):
         t = perf_counter_ns()
-        out = run()
-        times.append((perf_counter_ns()-t)/1e6)
+        calls = 256 if engine == "velotensor" and task in ("sum", "mean", "min", "max") else 1
+        for _call in range(calls):
+            out = run()
+        times.append((perf_counter_ns()-t)/calls/1e6)
         if i+1 != REPS:
             del out
     rss = peak()
@@ -132,7 +165,7 @@ def worker(engine, task):
         a = x.to_numpy() if hasattr(x, "to_numpy") else np.asarray(x)
         if np.ma.isMaskedArray(a):
             a = a.astype(float).filled(np.nan)
-        if task in ("filter", "left", "inner"):
+        if task in ("build", "group", "filter_group", "filter", "left", "inner"):
             # Compare all rows in order including unmatched right values.
             # All integers in this fixture are exactly representable in float64.
             for j in range(0, len(a), BATCH):
@@ -150,15 +183,15 @@ def worker(engine, task):
             size = out.estimated_size()
         else:
             size = out.nbytes
-        check = [len(out)]
-    elif task in ("sum", "mean", "build_sum"):
+        check = [v for c in COLUMNS for v in summary(out[c])]
+    elif task in ("sum", "mean", "min", "max", "build_sum"):
         check = [float(out)]
     elif task.startswith("roll"):
         check = summary(out)
-    elif task == "group" and engine == "pandas":
+    elif task in ("group", "filter_group") and engine == "pandas":
         check = summary(out.index) + summary(out)
     else:
-        cols = ["key", "value"] if task == "group" else ["time", "key", "value"]
+        cols = ["key", "value"] if task in ("group", "filter_group") else ["time", "key", "value"]
         if task in ("left", "inner"):
             cols.append("rate")
         check = [v for c in cols for v in summary(out[c])]

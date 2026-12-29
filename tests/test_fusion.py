@@ -108,3 +108,29 @@ def test_tile_boundaries():
     for length in (1, 63, 64, 65, 32767, 32768, 32769):
         a = np.arange(length * 2.)[::-2]
         check((vt.array(a) * 2 + 3).eval(), a * 2 + 3)
+
+
+def test_output_owner_and_reuse():
+    x = np.arange(140013, dtype=float) + 1
+    expr = (vt.array(x)*1.25+x)/vt.sqrt(x)
+    first = expr.eval()
+    expected = (x*1.25+x)/np.sqrt(x)
+    check(first, expected)
+    view = first[::2]
+    del first
+    x[:] = 4
+    second = expr.eval()
+    check(second, np.full(len(x), 4.5))
+    assert not np.shares_memory(view, second)
+    check(view, expected[::2])
+    del second
+    check(expr.eval(), np.full(len(x), 4.5))
+    vt.clear_output_cache()
+
+
+@pytest.mark.parametrize("length", [0, 1, 15, 63, 64, 65, 4096, 4097])
+def test_affine_root_tail(length):
+    a = np.arange(length, dtype=np.float64)
+    b = a[::-1].copy()
+    c = 1 + a
+    check(((vt.array(a)*-3.25 + b) / vt.sqrt(c)).eval(), (a*-3.25+b)/np.sqrt(c))

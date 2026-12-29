@@ -2,7 +2,7 @@
 import operator
 import numpy as np
 
-from ._core import Column, ColumnBuilder, join_columns, filter_columns, frame_bytes, extend_batch
+from ._core import Column, ColumnBuilder, join_columns, filter_columns, frame_bytes, extend_batch, read_columns
 
 
 def _validated(data, encoding):
@@ -10,6 +10,16 @@ def _validated(data, encoding):
         raise ValueError("encoding must be 'packed' or 'delta'")
     if np.ma.isMaskedArray(data) and np.ma.is_masked(data):
         raise ValueError("masked input is unsupported")
+    if isinstance(data, np.ndarray) and data.dtype == np.int64 and data.ndim == 1 and data.flags.c_contiguous and data.flags.aligned:
+        return data
+    if hasattr(data, "__arrow_c_array__"):
+        import pyarrow as pa
+        arrow = pa.array(data)
+        if arrow.type != pa.int64() or arrow.null_count:
+            raise ValueError("expected null-free Arrow int64")
+        data = arrow.to_numpy(zero_copy_only=True)
+    if isinstance(data, memoryview) and data.ndim == 1 and data.c_contiguous and data.format in ("q", "l") and data.itemsize == 8:
+        data = np.frombuffer(data, dtype=np.int64)
     x = np.asarray(data)
     if x.ndim != 1 or (x.size and x.dtype.kind not in "iu"):
         raise TypeError("expected a one-dimensional integer column")
@@ -37,6 +47,9 @@ class Series:
         data = self._col.values()
         mask = self._col.null_mask()
         return data if mask is None else np.ma.array(data, mask=mask, copy=False)
+
+    def min(self): return self._col.min()
+    def max(self): return self._col.max()
 
     def sum(self):
         return self._col.sum()
@@ -74,6 +87,21 @@ class DataFrame:
         self._cols = {k: _column(v, encodings.get(k, "packed")) for k, v in data.items()}
         if len({len(c) for c in self._cols.values()}) > 1:
             raise ValueError("different column lengths")
+
+    @classmethod
+    def from_files(cls, files, *, encodings=None, rows_hint=0):
+        """Read headerless native int64 columns in bounded parallel batches."""
+        encodings = encodings or {}
+        if encodings.keys() - files.keys():
+            raise KeyError("unknown column")
+        if not all(isinstance(k, str) for k in files):
+            raise TypeError("column names must be strings")
+        if any(v not in ("delta", "packed") for v in encodings.values()):
+            raise ValueError("unknown encoding")
+        if rows_hint < 0:
+            raise ValueError("negative row hint")
+        paths = [(path, encodings.get(k) == "delta") for k, path in files.items()]
+        return cls._from_cols(dict(zip(files, read_columns(paths, rows_hint), strict=True)))
 
     @classmethod
     def from_batches(cls, batches, *, encodings=None, rows_hint=0):

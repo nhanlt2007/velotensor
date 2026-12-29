@@ -24,10 +24,11 @@ jobs:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - name: Check Rust
         run: |
           cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
           cargo test --locked
       - name: Install CPU PyTorch
         if: runner.os != 'macOS'

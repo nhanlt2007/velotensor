@@ -8,7 +8,7 @@ import tempfile
 
 import numpy as np
 
-for key in ("VT_DATA", "VT_ROWS"):
+for key in ("VT_DATA", "VT_ROWS", "VT_READER"):
     os.environ.pop(key, None)
 import bench_phase2 as frame
 
@@ -25,7 +25,7 @@ def main():
             env = dict(os.environ, VT_DATA=directory, VT_REPS="100", VT_NO_HINT=disabled)
             result = json.loads(subprocess.check_output(
                 [sys.executable, frame.__file__, "velotensor", "build"], env=env))
-            assert result["check"] == [10_000_000] and len(result["times"]) == 100
+            assert result["check"][0] == 10_000_000 and len(result["times"]) == 100
             trials[name] = result
             print(name, np.median(result["times"]), result["peak"], flush=True)
     assert trials["known"]["size"] == trials["unknown"]["size"]

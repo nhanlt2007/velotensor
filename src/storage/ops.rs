@@ -271,9 +271,10 @@ impl Dense {
                     let mut missing = [0u64; BLOCK / 64];
                     let n = BLOCK.min(keys.len - b * BLOCK);
                     if !keys.delta && keys.view.is_none() && keys.nulls.is_empty() {
-                        let h = keys.headers[b];
+                        let (part, local) = keys.segment(b);
+                        let h = part.headers[local];
                         for i in 0..n {
-                            let slot = self.lookup(keys.code(h, i));
+                            let slot = self.lookup(part.code(h, i));
                             let (v, null) = table.get(slot).copied().unwrap_or((0, 1));
                             buf[i] = v;
                             missing[i / 64] |= null << (i % 64);

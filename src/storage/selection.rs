@@ -15,14 +15,15 @@ impl Selection {
             .with_min_len(64)
             .for_each(|(b, words)| {
                 if !key.delta && key.view.is_none() && key.nulls.is_empty() {
-                    let h = key.headers[b];
+                    let (part, block) = key.segment(b);
+                    let h = part.headers[block];
                     for (j, word) in words.iter_mut().enumerate() {
                         let end = 64.min(key.len - b * BLOCK - j * 64);
                         if end == 64 && h.width > 0 && h.width <= 16 {
                             // Four offsets fit in at most 64 bits. Read two adjacent
                             // words at a time rather than branching on every bit boundary.
                             let start = h.offset + j * h.width as usize;
-                            let codes = &key.words[start..start + h.width as usize];
+                            let codes = &part.words[start..start + h.width as usize];
                             let mut mask = 0u64;
                             let max = (1u64 << h.width) - 1;
                             for group in 0..16 {
@@ -44,7 +45,7 @@ impl Selection {
                         }
                         let mut mask = 0;
                         for i in 0..end {
-                            mask |= (test(key.code(h, 64 * j + i)) as u64) << i;
+                            mask |= (test(part.code(h, 64 * j + i)) as u64) << i;
                         }
                         *word = mask;
                     }
@@ -131,7 +132,8 @@ impl Packed {
         // Keep the contiguous decoder on the hot path. A selected view uses
         // rank checkpoints and decodes source rows in increasing order.
         let mut rows = self.view.as_ref().map(|(_, mask)| mask.rows(b));
-        let h = self.headers.get(b).copied().unwrap_or_default();
+        let (part, block) = self.segment(b);
+        let h = part.headers.get(block).copied().unwrap_or_default();
         let mut prev = h.first;
         let mut last = None;
         (0..BLOCK.min(self.len - b * BLOCK)).map(move |i| {
@@ -140,7 +142,8 @@ impl Packed {
                 if !src.delta {
                     return src.get(row);
                 }
-                let head = src.headers[row / BLOCK];
+                let (source, local) = src.segment(row / BLOCK);
+                let head = source.headers[local];
                 let start = match last {
                     Some(k) if k / BLOCK == row / BLOCK => k + 1,
                     _ => {
@@ -149,12 +152,12 @@ impl Packed {
                     }
                 };
                 for k in start..=row {
-                    prev = prev.wrapping_add(src.code(head, k % BLOCK));
+                    prev = prev.wrapping_add(source.code(head, k % BLOCK));
                 }
                 last = Some(row);
                 return (!src.missing(row)).then_some(prev);
             }
-            let x = self.code(h, i);
+            let x = part.code(h, i);
             prev = if self.delta { prev.wrapping_add(x) } else { x };
             (!self.missing(b * BLOCK + i)).then_some(prev)
         })
