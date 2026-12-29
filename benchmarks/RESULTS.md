@@ -123,3 +123,75 @@ RSS savings compare against pandas and Polars, in that order. The NumPy view che
 - Scaled computes `(a * 2.5 + b) / sqrt(c)` and combined computes `sqrt(abs(a*b-c)+0.25)/(1+a+b*c)`. All elements are compared with NumPy after timing. Scaled maximum absolute error was 0.
 - A separate warm scaled evaluation reused the output and recorded 0 bytes in Rust allocations of at least 160,000,000 bytes. This tests full-size intermediate arrays only. DAG metadata, scheduler overhead and smaller allocations are outside that counter. Peak RSS includes imports, setup, warmups and timed outputs in decimal MB.
 - The [Python iterator comparison](check_hint.py) ([raw trials](hint-trials.json)) includes sequential `from_batches` and direct `from_files`. Do not extrapolate native file latency to Python producers or network streams.
+
+## Replacement audit
+
+These are separate runs from the reference suite above. Times are milliseconds. RSS is decimal MB. Delta is the process high-water mark after timing minus its pre-warmup high-water mark. Ratios divide the reference median by VeloTensor's.
+
+### File I/O parity
+
+Apple M5 Pro · arm64 · 15 logical CPUs · macOS-27.3.1-arm64-arm-64bit-Mach-O · Python 3.14.7 · Rayon 7 · 100 trials/case
+
+`end_to_end_ms` includes open, read, parsing and frame construction. `compute_only_ms` measures construction from the same preloaded int64 arrays for every format. It is a separate baseline, never a subtraction. NumPy wraps a column mapping. pandas and Polars can borrow inputs. VeloTensor compresses them.
+
+Parallel uses `vt.file_batches` for all engines. Raw reads whole columns with `np.fromfile`. CSV and Parquet use pandas readers, Polars read_csv and scan_parquet().collect(), or **PyArrow fallback** for NumPy and VeloTensor. The files can be in OS cache. Checksums cover every row of the final result.
+
+| Case | Engine | p50 | p95 | Mean | Peak | Delta | Reference / VT |
+|---|---|---:|---:|---:|---:|---:|---:|
+| end_to_end_ms / parallel | numpy | 7.193938 | 7.730837 | 7.236788 | 310.280 | 274.743 | 1.968× |
+| end_to_end_ms / parallel | pandas | 7.594792 | 7.930726 | 7.584763 | 372.048 | 269.648 | 2.078× |
+| end_to_end_ms / parallel | polars | 7.398625 | 7.882135 | 7.433665 | 338.248 | 270.893 | 2.024× |
+| end_to_end_ms / parallel | velotensor | 3.655604 | 3.925281 | 3.671423 | 75.776 | 39.895 | — |
+| end_to_end_ms / raw | numpy | 11.912604 | 12.394261 | 11.854270 | 274.760 | 239.731 | 0.800× |
+| end_to_end_ms / raw | pandas | 12.264833 | 12.581052 | 12.211065 | 342.065 | 240.140 | 0.824× |
+| end_to_end_ms / raw | polars | 11.954187 | 12.452702 | 11.895148 | 308.232 | 241.484 | 0.803× |
+| end_to_end_ms / raw | velotensor | 14.888855 | 15.433204 | 14.897239 | 309.690 | 274.022 | — |
+| end_to_end_ms / csv | numpy | 49.749167 | 53.333894 | 50.285854 | 1318.257 | 1261.175 | 0.918× |
+| end_to_end_ms / csv | pandas | 62.187812 | 65.628868 | 62.546653 | 1072.677 | 970.588 | 1.148× |
+| end_to_end_ms / csv | polars | 30.474688 | 34.478487 | 30.597116 | 656.949 | 590.234 | 0.562× |
+| end_to_end_ms / csv | velotensor | 54.183563 | 57.544636 | 54.599143 | 1350.205 | 1292.829 | — |
+| end_to_end_ms / parquet | numpy | 31.622292 | 33.357241 | 31.764027 | 790.888 | 734.069 | 0.918× |
+| end_to_end_ms / parquet | pandas | 29.909146 | 31.232273 | 30.060873 | 742.294 | 640.352 | 0.869× |
+| end_to_end_ms / parquet | polars | 8.066916 | 10.562679 | 8.332495 | 594.117 | 527.352 | 0.234× |
+| end_to_end_ms / parquet | velotensor | 34.430000 | 36.276592 | 34.501765 | 846.201 | 788.939 | — |
+| compute_only_ms | numpy | 0.000125 | 0.000127 | 0.000119 | 275.087 | 0.000 | 0.000× |
+| compute_only_ms | pandas | 0.020375 | 0.045412 | 0.024567 | 342.114 | 0.049 | 0.007× |
+| compute_only_ms | polars | 0.010375 | 0.015423 | 0.011127 | 308.232 | 1.409 | 0.004× |
+| compute_only_ms | velotensor | 2.739875 | 2.907826 | 2.734344 | 309.559 | 33.915 | — |
+
+### Compute matrix
+
+Apple M5 Pro · arm64 · 15 logical CPUs · macOS-27.3.1-arm64-arm-64bit-Mach-O · Python 3.14.7 · Rayon 7 · 100 trials/case
+
+Integer full scans decode compressed values into exact i128 accumulators. The float scan uses Neumaier compensation. Metadata lookup is measured per call over repeated calls to an immutable integer column. No scan speedup is attributed to cached lookup. A dash indicates no comparable reference.
+
+| Case | Engine | p50 | p95 | Mean | Peak | Delta | Reference / VT |
+|---|---|---:|---:|---:|---:|---:|---:|
+| scaled | numpy | 13.949729 | 14.655369 | 14.039914 | 837.796 | 319.848 | 5.596× |
+| scaled | velotensor | 2.492916 | 2.752371 | 2.528631 | 679.690 | 161.759 | — |
+| zero_copy | numpy | 0.000009 | 0.000010 | 0.000010 | 115.786 | 0.000 | 0.014× |
+| zero_copy | velotensor | 0.000667 | 0.000719 | 0.000674 | 117.473 | 1.196 | — |
+| float_sum | numpy | 1.202708 | 1.255837 | 1.209730 | 114.983 | 0.000 | 0.966× |
+| float_sum | velotensor | 1.244416 | 1.426475 | 1.261951 | 117.424 | 0.377 | — |
+| direct | velotensor | 3.571771 | 3.807158 | 3.603075 | 77.332 | 40.665 | — |
+| filter_group | pandas | 19.350959 | 19.865948 | 19.425193 | 523.518 | 155.189 | 7.529× |
+| filter_group | polars | 9.204500 | 10.295704 | 9.359294 | 647.971 | 312.001 | 3.581× |
+| filter_group | velotensor | 2.570272 | 2.819192 | 2.587716 | 82.297 | 7.537 | — |
+| uncached | pandas | 0.903896 | 1.030488 | 0.919698 | 368.329 | 0.000 | 0.303× |
+| uncached | polars | 0.874000 | 0.966843 | 0.883663 | 336.282 | 0.000 | 0.293× |
+| uncached | velotensor | 2.979771 | 3.214305 | 2.987608 | 74.793 | 0.000 | — |
+| sum | velotensor | 0.000197 | 0.000230 | 0.000203 | 74.564 | 0.000 | — |
+| mean | velotensor | 0.000189 | 0.000212 | 0.000193 | 74.531 | 0.000 | — |
+| min | velotensor | 0.000190 | 0.000216 | 0.000194 | 74.154 | 0.000 | — |
+| max | velotensor | 0.000195 | 0.000213 | 0.000199 | 75.006 | 0.000 | — |
+
+- Batch <=12 ms and >=1.6x Polars — pass
+- Zero copy <=1.5 ms — pass
+- Peak <=95 MB and >=70% savings — pass
+- Fused <=8 ms, >=5.5x, no full tensor — pass
+- Filter <=18 ms and faster than Polars — pass
+- Metadata <=0.001 ms — pass
+- Shared iterator <=6 ms and >=1.6x Polars — pass
+- Peak <=80 MB — pass
+- Fused >=5.8x — miss
+- Filter <=5 ms — pass

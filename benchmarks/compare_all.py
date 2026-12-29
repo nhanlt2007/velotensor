@@ -241,6 +241,8 @@ def render(check):
               "are outside that counter. Peak RSS includes imports, setup, warmups and timed outputs in decimal MB.",
               "- The [Python iterator comparison](check_hint.py) ([raw trials](hint-trials.json)) includes sequential `from_batches` and direct `from_files`. "
               "Do not extrapolate native file latency to Python producers or network streams.", ""]
+    from sprint_report import section
+    lines.extend(section(data))
     readme = HERE.parent / "README.md"
     start, end = "<!-- results:start -->", "<!-- results:end -->"
     before, middle = readme.read_text(encoding="utf-8").split(start)

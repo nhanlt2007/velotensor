@@ -96,12 +96,13 @@ impl Selection {
 
 impl Column {
     pub(super) fn selected(&self, selection: &Arc<Selection>) -> Self {
-        if selection.len == self.0.len {
-            return self.clone();
-        }
         let mut data = Packed {
             delta: self.0.delta,
             len: selection.len,
+            versions: Some(crate::guard::Versions::next(
+                self.0.versions.as_deref(),
+                None,
+            )),
             ..Packed::default()
         };
         if selection.len != 0 {

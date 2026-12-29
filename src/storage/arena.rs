@@ -87,7 +87,7 @@ impl Packed {
             );
         }
         self.len += part.len;
-        self.chunks.push(CompressedChunk(part));
+        self.chunks.push(Arc::new(CompressedChunk(part)));
     }
 }
 

@@ -22,6 +22,8 @@ Inputs must be aligned native float64 arrays of matching shape.
 
 ## Why switch from NumPy / pandas / Polars?
 
+The following table is the earlier reference suite. See the [current sprint measurements](benchmarks/RESULTS.md#replacement-audit) for separate I/O and full-scan timings.
+
 <!-- results:start -->
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 8
 
@@ -70,6 +72,53 @@ Input columns store totals and extrema during compression. The individual reduct
 [Detailed results and methodology](benchmarks/RESULTS.md) · [Raw trials](benchmarks/trials.json)
 <!-- results:end -->
 
+## Drop-In vs. Fallback Matrix
+
+| Operation | Execution | Scope |
+|---|---|---|
+| `dot` | Native fused multiply and sum | Equal shapes, all elements reduced to a scalar. No axis contraction or broadcasting. |
+| `norm`, `matmul`, `@` | Native Rust | Aligned C-contiguous float64. Norm reduces all entries. Matrix product accepts two 2-D arrays, allocates a dense result and uses standard float64 arithmetic. |
+| `rolling`, `join` | Native compressed int64 | Trailing mean/std with full windows and dense float output. Single-key inner/left joins. Duplicates can expand output. The dense lookup optimization applies only to eligible small right tables. |
+| Series `sum/mean/min/max` | Cached metadata | Constant time for clean inputs. Integer totals use i128. Dirty snapshots scan before publishing fresh metadata. |
+| `uncached=True`, `recompute_exact()` | Native full scan | Integer sums stay exact. Tensor sum/mean use Neumaier compensation. Borrowed floating-point tensors always read live values and have no cached reduction. |
+| Other ufuncs, decompositions, FFT, random | NumPy fallback | `vt.compat.ufunc(np.sin, x)`, `vt.compat.linalg.svd(x)`, `vt.compat.fft.rfft(x)`, `vt.compat.random.default_rng()` |
+| MultiIndex, strings, categories | pandas or Polars fallback | Use `vt.compat.pandas(lambda t: t.set_index(["k", "v"]), frame)` or `vt.compat.polars(callable, obj)`. String data stays in its backend. |
+
+Explicit delegates emit `vt.compat.FallbackWarning` and return backend objects.
+`vt.as_numpy`, `vt.as_pandas` and `vt.as_polars` request conversion explicitly.
+A frame exports named arrays with masks to NumPy. Decoding compressed columns
+and evaluating lazy expressions can allocate. Use explicit adapters for
+non-contiguous matrices, complex values, batches and unsupported operations.
+
+### Snapshot and scan semantics
+
+`frame.set_item("value", row, value)` and `frame.append(mapping)` update the
+frame. Previously acquired series, filtered frames and grouped snapshots retain
+their data. Editing a standalone series changes only that series. Blocks contain
+256 rows. Inspect `series.block_version(block)`, `generation` and `cache_valid`.
+A write updates the affected block version and invalidates the column summary.
+A filter changes all logical block versions. A flat column or view is segmented
+on its first edit. Later writes share untouched compressed segments.
+Each append accepts one complete row. Use bulk ingestion for sustained writes.
+
+Integer edits accept `None` or NaN as missing. Reductions skip missing rows.
+Filtered and nullable results do not publish cached summaries. Integer input
+constructors still reject floating and masked data. Tensor reductions propagate
+NaN and infinity. Neumaier improves summation accuracy but does not guarantee
+a correctly rounded result for every input.
+
+### Reproduce the replacement audit
+
+Build with the allocation counters as described below. Run
+`python benchmarks/bench_io_parity.py` followed by
+`python benchmarks/bench_matrix.py`. The latter reuses the I/O samples on
+matching hosts. Rerun both after changing the build. Find the timings in the
+[replacement audit](benchmarks/RESULTS.md#replacement-audit) and the
+`io_parity` and `matrix` objects in [trials.json](benchmarks/trials.json).
+The [optional benchmark workflow](.github/workflows/benchmarks.yml) runs on
+manual dispatch and uploads separate machine reports. It leaves the required
+[build and test workflow](.github/workflows/ci.yml) unchanged.
+
 ## Choosing a storage path
 
 - `vt.from_numpy` shares an existing float64 buffer. The expression sees
@@ -111,7 +160,7 @@ The optional allocation audit feature is required for fresh measurements.
 Use native CPU flags only for a local build.
 
 ```sh
-python -m pip install maturin numpy pytest pandas polars torch pyarrow
+python -m pip install maturin numpy pytest pandas polars torch pyarrow psutil
 RUSTFLAGS="-C target-cpu=native" maturin develop --release --features allocation-audit
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings

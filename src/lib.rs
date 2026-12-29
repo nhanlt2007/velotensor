@@ -1,6 +1,8 @@
 #[cfg(feature = "allocation-audit")]
 mod audit;
 mod fusion;
+mod guard;
+mod linalg;
 mod output;
 mod storage;
 use fusion::{Binary, Kernel, Plan, Reduction, TensorExpr, Unary};
@@ -139,5 +141,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(output::clear_output_cache, module)?)?;
     #[cfg(feature = "allocation-audit")]
     module.add_function(wrap_pyfunction!(audit::count_allocations, module)?)?;
+    module.add_function(wrap_pyfunction!(linalg::norm, module)?)?;
+    module.add_function(wrap_pyfunction!(linalg::matmul, module)?)?;
     module.add_class::<Expr>()
 }

@@ -2,7 +2,7 @@
 import json
 import os
 import platform
-import resource
+from metrics import peak as process_peak
 import subprocess
 import sys
 import time
@@ -19,8 +19,7 @@ CASES = {
 
 
 def peak_mb():
-    unit = 1 if sys.platform == "darwin" else 1024
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit / 1e6
+    return process_peak()
 
 
 def worker(case, engine):

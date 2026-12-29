@@ -7,7 +7,7 @@ from contextlib import ExitStack
 import json
 import os
 import platform
-import resource
+from metrics import peak as process_peak
 import subprocess
 import sys
 from time import perf_counter_ns
@@ -44,7 +44,7 @@ def batches():
 
 
 def peak():
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024) / 1e6
+    return process_peak()
 
 
 def worker(engine, task):
@@ -55,6 +55,7 @@ def worker(engine, task):
         else:
             import velotensor as lib
             wrap = lib.from_numpy
+        setup = peak()
         warm = wrap(a)
         times = []
         for _ in range(REPS):
@@ -65,7 +66,7 @@ def worker(engine, task):
             if not np.shares_memory(np.asarray(wrapped), a):
                 raise ValueError("copy detected")
             del wrapped
-        print(json.dumps(dict(times=times, peak=peak(), shared=True, check=[len(np.asarray(warm))])))
+        print(json.dumps(dict(times=times, peak=peak(), setup=setup, shared=True, check=[len(np.asarray(warm))])))
         return
     if engine == "pandas":
         import pandas as lib
@@ -123,6 +124,8 @@ def worker(engine, task):
             return load()
         if task == "build_sum":
             return load()["value"].sum()
+        if task == "uncached":
+            return df["value"].sum(uncached=True) if engine == "velotensor" else df["value"].sum()
         if task in ("sum", "mean", "min", "max"):
             return getattr(df["value"], task)()
         if task == "filter_group":
@@ -177,6 +180,9 @@ def worker(engine, task):
             # Compare all rows in order including unmatched right values.
             # All integers in this fixture are exactly representable in float64.
             for j in range(0, len(a), BATCH):
+                if task == "build" and os.environ.get("VT_DIGEST_INT64"):
+                    digest.update(np.ascontiguousarray(a[j:j+BATCH], dtype="<i8"))
+                    continue
                 chunk = np.array(a[j:j+BATCH], dtype="<f8", copy=True)
                 chunk[np.isnan(chunk)] = np.nan
                 digest.update(chunk)
@@ -192,7 +198,7 @@ def worker(engine, task):
         else:
             size = out.nbytes
         check = [v for c in COLUMNS for v in summary(out[c])]
-    elif task in ("sum", "mean", "min", "max", "build_sum"):
+    elif task in ("sum", "mean", "min", "max", "build_sum", "uncached"):
         check = [float(out)]
     elif task.startswith("roll"):
         check = summary(out)

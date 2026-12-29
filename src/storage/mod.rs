@@ -4,6 +4,7 @@ mod encode;
 mod ops;
 pub mod reader;
 mod selection;
+mod updates;
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 pub use ops::join_columns;
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -24,7 +25,8 @@ struct Header {
 
 #[derive(Default)]
 struct Packed {
-    chunks: Vec<arena::CompressedChunk>,
+    chunks: Vec<Arc<arena::CompressedChunk>>,
+    versions: Option<Box<crate::guard::Versions>>,
     // Valid only for immutable, unfiltered input columns with no nulls.
     input_sum: Option<i128>,
     extrema: Option<(i64, i64)>,
@@ -41,6 +43,10 @@ impl Packed {
         if let Some(total) = self.input_sum {
             return (total, self.len);
         }
+        self.scan_totals()
+    }
+
+    fn scan_totals(&self) -> (i128, usize) {
         (0..self.blocks())
             .into_par_iter()
             .with_min_len(128)
@@ -263,26 +269,63 @@ impl Column {
             });
         out.iter().any(|&x| x).then(|| out.into_pyarray(py))
     }
-    fn min(&self) -> Option<i64> {
-        if self.0.input_sum.is_some() {
-            self.0.extrema.map(|e| e.0)
-        } else {
-            self.0.iter().flatten().min()
+    #[pyo3(signature=(uncached=false))]
+    fn min(&self, uncached: bool) -> Option<i64> {
+        self.0.summary(uncached).bounds.map(|b| b.0)
+    }
+    #[pyo3(signature=(uncached=false))]
+    fn max(&self, uncached: bool) -> Option<i64> {
+        self.0.summary(uncached).bounds.map(|b| b.1)
+    }
+    #[pyo3(signature=(uncached=false))]
+    fn sum(&self, uncached: bool) -> i128 {
+        if self.0.versions.is_none() {
+            return if uncached {
+                self.0.scan_totals().0
+            } else {
+                self.0.totals().0
+            };
         }
+        self.0.summary(uncached).sum
     }
-    fn max(&self) -> Option<i64> {
-        if self.0.input_sum.is_some() {
-            self.0.extrema.map(|e| e.1)
-        } else {
-            self.0.iter().flatten().max()
+    #[pyo3(signature=(uncached=false))]
+    fn mean(&self, uncached: bool) -> f64 {
+        if self.0.versions.is_none() {
+            let (s, n) = if uncached {
+                self.0.scan_totals()
+            } else {
+                self.0.totals()
+            };
+            return s as f64 / n as f64;
         }
+        let s = self.0.summary(uncached);
+        s.sum as f64 / s.count as f64
     }
-    fn sum(&self) -> i128 {
-        self.0.totals().0
+    #[getter]
+    fn generation(&self) -> u64 {
+        self.0.versions.as_ref().map_or(0, |v| v.generation)
     }
-    fn mean(&self) -> f64 {
-        let (s, n) = self.0.totals();
-        s as f64 / n as f64
+    #[getter]
+    fn cache_valid(&self) -> bool {
+        self.0.input_sum.is_some()
+            || self
+                .0
+                .versions
+                .as_ref()
+                .is_some_and(|v| v.refreshed.get().is_some())
+    }
+    fn block_version(&self, block: usize) -> PyResult<u64> {
+        if block >= self.0.blocks() {
+            return Err(pyo3::exceptions::PyIndexError::new_err("invalid block"));
+        }
+        Ok(self.0.versions.as_ref().map_or(0, |v| v.block(block)))
+    }
+    #[pyo3(signature=(index,value))]
+    fn edited(&self, index: usize, value: Option<i64>) -> PyResult<Self> {
+        if index > self.0.len {
+            return Err(pyo3::exceptions::PyIndexError::new_err("invalid row"));
+        }
+        Ok(Self(Arc::new(self.0.edited(index, value))))
     }
     fn rolling<'py>(
         &self,

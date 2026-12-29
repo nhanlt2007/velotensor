@@ -39,6 +39,29 @@ def file_batches(paths):
     return FileBatches(list(paths.items()))
 
 
+def _scan(cached, uncached):
+    if cached is True and uncached:
+        raise ValueError("cached=True conflicts with uncached=True")
+    return uncached or cached is False
+
+
+def _integer(value):
+    if value is None or value is np.ma.masked:
+        return None
+    if isinstance(value, (float, np.floating)) and np.isnan(value):
+        return None
+    return operator.index(value)
+
+
+def _index(i, n):
+    i = operator.index(i)
+    if i < 0:
+        i += n
+    if not 0 <= i < n:
+        raise IndexError("row outside column")
+    return i
+
+
 class Series:
     def __init__(self, column):
         self._col = column
@@ -55,14 +78,42 @@ class Series:
         mask = self._col.null_mask()
         return data if mask is None else np.ma.array(data, mask=mask, copy=False)
 
-    def min(self): return self._col.min()
-    def max(self): return self._col.max()
+    @property
+    def generation(self):
+        return self._col.generation
 
-    def sum(self):
-        return self._col.sum()
+    @property
+    def cache_valid(self):
+        return self._col.cache_valid
 
-    def mean(self):
-        return self._col.mean()
+    def block_version(self, block):
+        return self._col.block_version(operator.index(block))
+
+    def recompute_exact(self, op="sum"):
+        if op not in ("sum", "mean", "min", "max"):
+            raise ValueError("unknown reduction")
+        return getattr(self._col, op)(True)
+
+    def set_item(self, row, value):
+        """Edit this Series snapshot. Use frame.set_item for a frame edit."""
+        self._col = self._col.edited(_index(row, len(self)), _integer(value))
+
+    __setitem__ = set_item
+
+    def append(self, value):
+        self._col = self._col.edited(len(self), _integer(value))
+
+    def min(self, *, cached=None, uncached=False):
+        return self._col.min(_scan(cached, uncached))
+
+    def max(self, *, cached=None, uncached=False):
+        return self._col.max(_scan(cached, uncached))
+
+    def sum(self, *, cached=None, uncached=False):
+        return self._col.sum(_scan(cached, uncached))
+
+    def mean(self, *, cached=None, uncached=False):
+        return self._col.mean(_scan(cached, uncached))
 
     def rolling(self, window):
         return Rolling(self._col, window)
@@ -187,6 +238,17 @@ class DataFrame:
     def to_dict(self):
         return {k: self[k].to_numpy() for k in self.columns}
 
+    def set_item(self, column, row, value):
+        """Replace a cell atomically, preserving existing snapshots."""
+        self._cols[column] = self._cols[column].edited(_index(row, len(self)), _integer(value))
+
+    def append(self, row):
+        """Append one mapping. Stage all columns before publishing."""
+        if not self._cols or row.keys() != self._cols.keys():
+            raise ValueError("expected the complete frame schema")
+        n = len(self)
+        self._cols = {k: col.edited(n, _integer(row[k])) for k, col in self._cols.items()}
+
     def filter(self, column, op, value):
         key = self._cols[column]
         rhs = operator.index(value)
@@ -224,7 +286,7 @@ class FrameRolling:
 
 class GroupBy:
     def __init__(self, frame, by):
-        self.frame = frame
+        self.frame = frame._from_cols(frame._cols.copy())
         self.by = by
         self.key = frame._cols[by]
 
