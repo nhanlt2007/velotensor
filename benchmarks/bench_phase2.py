@@ -16,7 +16,7 @@ import numpy as np
 
 N = int(os.getenv("VT_ROWS", "10000000"))
 REPS = int(os.getenv("VT_REPS", "3"))
-TASKS = ("build", "sum", "mean", "filter", "group", "roll_mean", "roll_std", "inner", "left")
+TASKS = ("build", "build_sum", "sum", "mean", "filter", "group", "roll_mean", "roll_std", "inner", "left")
 ENGINES = ("pandas", "polars", "velotensor")
 
 
@@ -71,7 +71,7 @@ def worker(engine, task):
         if not BATCHED:
             return build(source)
         if engine == "velotensor":
-            return lib.DataFrame.from_batches(batches(), encodings={"time": "delta"})
+            return lib.DataFrame.from_batches(batches(), rows_hint=0 if os.getenv("VT_NO_HINT") == "1" else N, encodings={"time": "delta"})
         # Fill final int64 columns directly, avoiding concatenation and double buffering.
         arrays = {k: np.empty(N, dtype=np.int64) for k in COLUMNS}
         for i, batch in enumerate(batches()):
@@ -79,7 +79,7 @@ def worker(engine, task):
                 arrays[k][i*BATCH:i*BATCH+len(x)] = x
         return build(arrays)
 
-    if task != "build":
+    if task not in ("build", "build_sum"):
         df = load()
         right = build(dim)
         del source, dim
@@ -88,6 +88,8 @@ def worker(engine, task):
     def run():
         if task == "build":
             return load()
+        if task == "build_sum":
+            return load()["value"].sum()
         if task in ("sum", "mean"):
             return getattr(df["value"], task)()
         if engine == "pandas":
@@ -149,7 +151,7 @@ def worker(engine, task):
         else:
             size = out.nbytes
         check = [len(out)]
-    elif task in ("sum", "mean"):
+    elif task in ("sum", "mean", "build_sum"):
         check = [float(out)]
     elif task.startswith("roll"):
         check = summary(out)
@@ -182,8 +184,10 @@ def main():
                                        rtol=1e-10, atol=1e-8, equal_nan=True)
         results[task] = data
         times = [np.median(d["times"]) for d in data.values()]
-        print(f"{task:10}" + "".join(f"{t:8.3f}/{d['peak']:7.2f}  " for t,d in zip(times,data.values()))
-              + f" {times[0]/times[2]:6.3f}x {times[1]/times[2]:6.3f}x", flush=True)
+        ratios = ("lookup" if task in ("sum", "mean") else
+                  f" {times[0]/times[2]:6.3f}x {times[1]/times[2]:6.3f}x")
+        print(f"{task:10}" + "".join(f"{t:10.6f}/{d['peak']:7.2f}  " for t,d in zip(times,data.values()))
+              + ratios, flush=True)
         if task == "build":
             print("column payload MB:", [d["size"]/1e6 for d in data.values()], flush=True)
     if N == 10_000_000:

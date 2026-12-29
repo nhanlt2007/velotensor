@@ -17,7 +17,7 @@ REPS = 100
 
 
 def measure():
-    for name in ("VT_DATA", "VT_ROWS"):
+    for name in ("VT_DATA", "VT_ROWS", "VT_NO_HINT"):
         os.environ.pop(name, None)
     import bench_phase1 as tensor
     import bench_phase2 as frame
@@ -44,7 +44,7 @@ def measure():
                     np.testing.assert_allclose(record["check"], ref["check"], rtol=1e-10, atol=1e-8,
                                                equal_nan=True)
                 row[engine] = record
-                print(name, task, engine, "p50 %.3f ms peak %.2f MB" %
+                print(name, task, engine, "p50 %.6f ms peak %.2f MB" %
                       (np.median(record["times"]), record["peak"]), flush=True)
             for record in row.values():
                 record.pop("check", None)
@@ -78,7 +78,7 @@ def report(check=False):
     lines = ["# VeloTensor measurements", "", machine, "",
              "Each row reports the median and 95th percentile of 100 timed calls per engine. "
              "Ratios divide the comparison median by VeloTensor’s median. Values above 1× favor VeloTensor.",
-             "", "[All 5,800 timings](trials.json) · [Runner](compare_all.py)", ""]
+             "", "[All 6,400 timings](trials.json) · [Runner](compare_all.py)", ""]
     summary = ["## Performance", "", machine, "",
                "100 trials per engine. Times are medians. Peak RSS includes setup and output. "
                "The frame rows below use file batches of 65,536 rows.", "",
@@ -98,15 +98,21 @@ def report(check=False):
                     raise ValueError(f"Invalid trials for {task} {engine}")
                 count += len(times)
                 p50, p95 = np.percentile(times, [50, 95])
-                ratio = display_ratio(p50/median)
-                lines.append(f"| {task} | {engine} | {p50:.4f} | {p95:.4f} | {rec['peak']:.2f} | {ratio} |")
+                # A metadata read and a column scan perform different work.
+                # Keep latency visible without implying a scan-throughput ratio.
+                ratio = "lookup" if task in ("sum", "mean") else display_ratio(p50/median)
+                lines.append(f"| {task} | {engine} | {p50:.6f} | {p95:.6f} | {rec['peak']:.2f} | {ratio} |")
                 if suite != "resident" and engine != "velotensor":
-                    summary.append(f"| {task} | {engine} | {p50:.4f} | {median:.4f} | {ratio} | "
+                    summary.append(f"| {task} | {engine} | {p50:.6f} | {median:.6f} | {ratio} | "
                                    f"{rec['peak']:.2f} / {vt['peak']:.2f} |")
         lines.append("")
-    if count != 5800:
-        raise ValueError("Expected 5,800 trials")
-    lines += ["## Memory and construction", ""]
+    if count != 6400:
+        raise ValueError("Expected 6,400 trials")
+    lines += ["## Memory and construction", "",
+              "VeloTensor computes an exact int128 total while packing each input column. "
+              "Sum and mean on original columns measure metadata access, including Python call overhead. "
+              "Compare build_sum for the cost of constructing a frame and obtaining its first sum. "
+              "Filtered and joined columns without stored totals use a parallel scan.", ""]
     for key, label in (("resident", "Resident"), ("batches", "Batched")):
         tasks = suites[key]
         build = tasks["build"]
@@ -128,15 +134,17 @@ def report(check=False):
               "from −500 through 499. Filter keeps values ≥250. Group sums values by key. Rolling windows "
               "span 64 rows with sample standard deviation. Ordered joins use 3,072 unique right keys.",
               "- Resident build reuses existing NumPy buffers where supported. VeloTensor compresses them. "
-              "Batched build reads the same fixture from disk into final columns in 65,536-row batches. "
-              "Other tasks exclude build time. Filter returns a compressed view. Optional NumPy conversion is excluded.",
+              "Batched build reads the same fixture from disk in 65,536-row batches. All engines know the row count. VeloTensor uses rows_hint. "
+              "Only build and build_sum include construction. Filter returns a compressed view. Optional NumPy conversion is excluded.",
               "- Peak RSS is the process high-water mark in decimal MB across setup, warmups and timed calls. "
               "Verification runs afterward. The parent generating input files is excluded.",
               "- Checks cover row counts, scalar outputs, summaries and samples. Filter and join checks additionally "
               "compare ordered full-output hashes with normalized missing values. "
               "These workloads do not predict performance for all inputs or platforms.", ""]
     resident = suites["resident"]["build"]
-    summary += ["", f"Across repeated builds from resident NumPy arrays, VeloTensor peaked at "
+    summary += ["", "VeloTensor stores input totals at build time. Sum and mean measure lookup latency. "
+                "Use build_sum for construction plus one reduction.", "",
+                f"Across repeated builds from resident NumPy arrays, VeloTensor peaked at "
                 f"{resident['velotensor']['peak']:.2f} MB versus {resident['pandas']['peak']:.2f} MB for pandas. "
                 "Filter returns a view. Build includes compression. "
                 "[Full results, p95 and methodology](benchmarks/RESULTS.md)", ""]

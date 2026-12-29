@@ -177,3 +177,48 @@ def test_nullable_dimension():
     df = vt.DataFrame({"k": [-1, -1, 0, 1, 2]})
     assert df.join(dim, "k", "inner")["attr"].to_numpy().tolist() == [None, None, 99]
     assert df.join(dim, "k", "left")["attr"].to_numpy().tolist() == [None, None, 99, None, None]
+
+
+@pytest.mark.parametrize("encoding", ["packed", "delta"])
+@pytest.mark.parametrize("hint", [0, 10, 200003, 250000])
+def test_input_totals_and_size_hint(encoding, hint):
+    rng = np.random.default_rng(77)
+    x = rng.integers(-500, 500, 200003, dtype=np.int64)
+    x[:300] = np.iinfo(np.int64).max
+    x[-99:] = np.iinfo(np.int64).min
+    x[50000:90000] = 8
+    pieces = np.split(x, [0, 2, 256, 257, 65536, 190001, 200001])
+    opts = {"x": encoding}
+    full = vt.DataFrame({"x": x}, encodings=opts)
+    stream = vt.DataFrame.from_batches(({"x": a} for a in pieces),
+                                       encodings=opts, rows_hint=hint)
+    assert full.nbytes == stream.nbytes
+    expected = sum(map(int, x))
+    for df in (full, stream):
+        np.testing.assert_array_equal(df["x"].to_numpy(), x)
+        assert df["x"].sum() == expected
+        assert df["x"].mean() == float(expected)/len(x)
+        assert df.filter("x", "==", 8)["x"].sum() == 8 * np.count_nonzero(x == 8)
+
+
+def test_sum_uses_owned_values():
+    x = np.full(100001, np.iinfo(np.int64).max, dtype=np.int64)
+    df = vt.DataFrame({"x": x})
+    expected = int(x[0]) * len(x)
+    x[:] = 0
+    assert df["x"].sum() == expected
+    with pytest.raises(ValueError):
+        vt.DataFrame.from_batches([], rows_hint=-1)
+
+
+@pytest.mark.parametrize("step", [-1, 1])
+def test_unit_delta_batches(step):
+    x = step * np.arange(150001)
+    y = x.copy()
+    y[97:] -= step
+    df = vt.DataFrame.from_batches(
+        ({"a": x[i:i+65536], "b": y[i:i+65536]} for i in range(0, len(x), 65536)),
+        encodings={"a": "delta", "b": "delta"}, rows_hint=len(x))
+    for name, ref in (("a", x), ("b", y)):
+        np.testing.assert_array_equal(df[name].to_numpy(), ref)
+        assert df[name].sum() == ref.sum()

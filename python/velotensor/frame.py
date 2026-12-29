@@ -2,7 +2,7 @@
 import operator
 import numpy as np
 
-from ._core import Column, ColumnBuilder, join_columns, filter_columns, frame_bytes
+from ._core import Column, ColumnBuilder, join_columns, filter_columns, frame_bytes, extend_batch
 
 
 def _validated(data, encoding):
@@ -76,9 +76,12 @@ class DataFrame:
             raise ValueError("different column lengths")
 
     @classmethod
-    def from_batches(cls, batches, *, encodings=None):
+    def from_batches(cls, batches, *, encodings=None, rows_hint=0):
         """Encode a stream of equal-schema integer mappings without concatenation."""
         encodings = encodings or {}
+        rows_hint = operator.index(rows_hint)
+        if rows_hint < 0:
+            raise ValueError("rows_hint must be nonnegative")
         builders = None
         for batch in batches:
             if builders is None:
@@ -86,16 +89,18 @@ class DataFrame:
                     raise KeyError("encoding specified for unknown column")
                 if not all(isinstance(k, str) for k in batch):
                     raise TypeError("column names must be strings")
-                builders = {k: ColumnBuilder(encodings.get(k) == "delta") for k in batch}
+                builders = {k: ColumnBuilder(encodings.get(k) == "delta", rows_hint) for k in batch}
             if batch.keys() != builders.keys():
                 raise ValueError("batch schema changed")
             length = None
-            for k, builder in builders.items():
+            inputs = []
+            for k in builders:
                 x = _validated(batch[k], encodings.get(k, "packed"))
                 if length is not None and len(x) != length:
                     raise ValueError("different column lengths")
                 length = len(x)
-                builder.extend(x)
+                inputs.append(x)
+            extend_batch(list(builders.values()), inputs)
         return cls._from_cols({k: b.finish() for k, b in (builders or {}).items()})
 
     @classmethod

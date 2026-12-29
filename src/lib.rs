@@ -127,6 +127,7 @@ impl Expr {
 fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(storage::frame_bytes, module)?)?;
     module.add_class::<storage::Column>()?;
+    module.add_function(wrap_pyfunction!(storage::extend_batch, module)?)?;
     module.add_class::<storage::ColumnBuilder>()?;
     module.add_function(wrap_pyfunction!(storage::join_columns, module)?)?;
     module.add_function(wrap_pyfunction!(storage::filter_columns, module)?)?;

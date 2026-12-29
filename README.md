@@ -43,28 +43,32 @@ Darwin arm64, Python 3.14.7, numpy 2.6.0, pandas 3.1.2, polars 2.2.0, velotensor
 
 | Workload | Reference | Reference ms | VT ms | Speedup | Peak MB, ref / VT |
 |---|---|---:|---:|---:|---:|
-| scaled | numpy | 15.7932 | 5.2346 | 3.02× | 835.73 / 677.56 |
-| combined | numpy | 31.3793 | 4.5057 | 6.96× | 995.30 / 677.46 |
-| build | pandas | 14.9010 | 50.0461 | 0.30× | 345.16 / 222.53 |
-| build | polars | 15.6413 | 50.0461 | 0.31× | 320.65 / 222.53 |
-| sum | pandas | 0.9489 | 1.6014 | 0.59× | 344.28 / 63.44 |
-| sum | polars | 0.8996 | 1.6014 | 0.56× | 312.03 / 63.44 |
-| mean | pandas | 3.5056 | 1.6361 | 2.14× | 344.33 / 63.47 |
-| mean | polars | 1.0079 | 1.6361 | 0.62× | 312.02 / 63.47 |
-| filter | pandas | 11.1149 | 0.5574 | 19.94× | 462.52 / 63.47 |
-| filter | polars | 2.2978 | 0.5574 | 4.12× | 515.51 / 63.47 |
-| group | pandas | 32.9709 | 12.7780 | 2.58× | 539.05 / 96.78 |
-| group | polars | 21.7025 | 12.7780 | 1.70× | 441.14 / 96.78 |
-| roll_mean | pandas | 44.3451 | 7.4306 | 5.97× | 674.53 / 143.52 |
-| roll_mean | polars | 87.7625 | 7.4306 | 11.81× | 484.16 / 143.52 |
-| roll_std | pandas | 97.7115 | 10.2346 | 9.55× | 754.86 / 143.44 |
-| roll_std | polars | 130.7625 | 10.2346 | 12.78× | 484.08 / 143.44 |
-| inner | pandas | 79.8197 | 6.4869 | 12.30× | 770.24 / 100.55 |
-| inner | polars | 20.2088 | 6.4869 | 3.12× | 798.51 / 100.55 |
-| left | pandas | 47.0964 | 3.6652 | 12.85× | 608.71 / 104.87 |
-| left | polars | 44.1602 | 3.6652 | 12.05× | 681.08 / 104.87 |
+| scaled | numpy | 14.156125 | 4.424313 | 3.20× | 835.52 / 677.63 |
+| combined | numpy | 30.989271 | 4.664938 | 6.64× | 995.56 / 677.63 |
+| build | pandas | 19.829083 | 49.463875 | 0.40× | 350.62 / 93.22 |
+| build | polars | 19.219083 | 49.463875 | 0.39× | 317.10 / 93.22 |
+| build_sum | pandas | 23.624250 | 58.655250 | 0.40× | 351.29 / 87.10 |
+| build_sum | polars | 24.574896 | 58.655250 | 0.42× | 320.32 / 87.10 |
+| sum | pandas | 1.177979 | 0.000250 | lookup | 350.31 / 78.50 |
+| sum | polars | 1.143479 | 0.000250 | lookup | 315.56 / 78.50 |
+| mean | pandas | 5.467271 | 0.000250 | lookup | 351.45 / 80.72 |
+| mean | polars | 1.167521 | 0.000250 | lookup | 317.29 / 80.72 |
+| filter | pandas | 15.023250 | 1.332958 | 11.27× | 469.43 / 79.30 |
+| filter | polars | 3.330334 | 1.332958 | 2.50× | 600.15 / 79.30 |
+| group | pandas | 62.571895 | 21.703479 | 2.88× | 541.00 / 94.11 |
+| group | polars | 38.668917 | 21.703479 | 1.78× | 444.38 / 94.11 |
+| roll_mean | pandas | 50.477521 | 12.113125 | 4.17× | 679.35 / 159.37 |
+| roll_mean | polars | 116.660667 | 12.113125 | 9.63× | 487.77 / 159.37 |
+| roll_std | pandas | 113.819646 | 19.464500 | 5.85× | 758.48 / 160.55 |
+| roll_std | polars | 149.138229 | 19.464500 | 7.66× | 488.14 / 160.55 |
+| inner | pandas | 108.459917 | 7.896708 | 13.73× | 774.57 / 114.08 |
+| inner | polars | 24.464104 | 7.896708 | 3.10× | 816.15 / 114.08 |
+| left | pandas | 57.265625 | 4.721459 | 12.13× | 613.43 / 111.30 |
+| left | polars | 57.377562 | 4.721459 | 12.15× | 690.83 / 111.30 |
 
-Across repeated builds from resident NumPy arrays, VeloTensor peaked at 1198.10 MB versus 342.18 MB for pandas. Filter returns a view. Build includes compression. [Full results, p95 and methodology](benchmarks/RESULTS.md)
+VeloTensor stores input totals at build time. Sum and mean measure lookup latency. Use build_sum for construction plus one reduction.
+
+Across repeated builds from resident NumPy arrays, VeloTensor peaked at 318.34 MB versus 342.18 MB for pandas. Filter returns a view. Build includes compression. [Full results, p95 and methodology](benchmarks/RESULTS.md)
 <!-- results:end -->
 
 ## Execution and limits
@@ -102,6 +106,11 @@ print(joined["rate"].to_numpy())  # [7 -- 7]
 The input is a mapping of names to one-dimensional, equal-length integer
 columns fitting signed int64. Each 256-row block stores bit-packed offsets
 from its minimum. Delta mode first computes differences within each block.
+Large inputs are sized by block before Rayon workers encode disjoint
+ranges of the final buffer. Each immutable input column retains an exact
+128-bit sum. Its sum and mean take constant time. Filtered views and newly
+joined columns without stored totals fall back to a parallel scan.
+
 The frame owns compressed data. Filtering and hash joins return compressed
 frames. Use to_dict() or Series.to_numpy() to materialize arrays explicitly.
 Unmatched right values have a separate null bitmap and export as masked arrays.
@@ -122,6 +131,16 @@ and duplicate dimensions retain the order-preserving hash multimap path.
 Native result timings exclude optional conversion to dense NumPy arrays.
 
 Use bounded ingestion when the full source does not already live in memory.
+The optional `rows_hint` reserves space using observed bit widths. Omit it
+when the stream length is unknown. A low or high estimate changes allocation
+behavior only. It never truncates the input or adds rows.
+
+A separate [100-build comparison per setting](benchmarks/hint-trials.json)
+on the same 10-million-row fixture recorded 266.37 MB peak RSS without
+a hint and 92.50 MB with the exact count. Median build times were 52.11 ms
+and 51.35 ms respectively. Memory use depends on allocator behavior and the
+distribution of values across batches. Run `python benchmarks/check_hint.py`
+to repeat that comparison.
 
 ```python
 import numpy as np
@@ -132,7 +151,9 @@ def batches(n):
         t = np.arange(start, min(n, start+65536), dtype=np.int64)
         yield {"time": t, "key": t % 4096}
 
-df = vt.DataFrame.from_batches(batches(10_000_000), encodings={"time": "delta"})
+df = vt.DataFrame.from_batches(
+    batches(10_000_000), encodings={"time": "delta"}, rows_hint=10_000_000
+)
 ```
 
 ## Precision and buffer sharing
