@@ -62,7 +62,8 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           RUSTFLAGS: -Zsanitizer=address
         run: cargo test --locked --target x86_64-unknown-linux-gnu --lib
-      - uses: taiki-e/install-action@cargo-fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
       - name: Check compressed values and totals under libFuzzer
         run: |
           cargo fmt --manifest-path fuzz/Cargo.toml --check
