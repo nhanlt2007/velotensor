@@ -6,7 +6,7 @@ from . import compat, _core
 from .compat import as_numpy, as_pandas, as_polars
 
 from ._core import Expr, clear_output_cache
-from .bridge import Bridge, from_numpy, from_torch, from_arrow, from_dlpack
+from .bridge import Bridge, reject_masked as _reject_masked, from_numpy, from_torch, from_arrow, from_dlpack
 from .frame import file_batches, DataFrame, Series, groupby, rolling
 
 
@@ -98,6 +98,7 @@ def array(x, *, high_precision=None, copy=None):
         high_precision = True
     if copy is False:
         return from_numpy(x, high_precision=high_precision)
+    _reject_masked(x)
     data = np.require(x, dtype=np.float64, requirements=["A", "E"])
     return from_numpy(data.copy() if copy is True else data, high_precision=high_precision)
 
@@ -123,6 +124,7 @@ def precise_sum(x): return array(x).precise_sum()
 
 
 def _dense(x):
+    _reject_masked(x)
     a = as_numpy(x)
     if (not isinstance(a, np.ndarray) or np.ma.isMaskedArray(a)
             or a.dtype != np.float64 or not a.flags.c_contiguous or not a.flags.aligned):

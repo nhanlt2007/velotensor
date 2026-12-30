@@ -2,13 +2,23 @@
 import numpy as np
 
 
+def reject_masked(x):
+    # ndarray coercion, including np.require(..., "E"), can discard masks.
+    if isinstance(x, np.ma.MaskedArray):
+        if np.ma.is_masked(x):
+            raise ValueError("masked input is unsupported")
+    elif isinstance(x, (list, tuple)):
+        for item in x:
+            if isinstance(item, (list, tuple, np.ma.MaskedArray)):
+                reject_masked(item)
+
+
 def checked(x):
     if not isinstance(x, np.ndarray):
         raise TypeError("expected a NumPy ndarray")
     if x.dtype != np.float64 or not x.flags.aligned or any(s % 8 for s in x.strides):
         raise ValueError("zero-copy requires aligned native float64 storage")
-    if np.ma.isMaskedArray(x) and np.ma.is_masked(x):
-        raise ValueError("masked values cannot be represented by TensorExpr")
+    reject_masked(x)
     return np.asarray(x)
 
 
@@ -29,6 +39,7 @@ def from_torch(x, *, high_precision=True):
 
 
 def from_dlpack(x, *, high_precision=True):
+    reject_masked(x)
     if x.__dlpack_device__()[0] != 1:
         raise ValueError("only CPU DLPack buffers are supported")
     # Writeability depends on the producer and DLPack protocol version.

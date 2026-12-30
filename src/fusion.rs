@@ -333,11 +333,55 @@ impl<'a> Kernel<'a> {
         });
         out
     }
+    // Only retry on overflow. A power-of-two divisor leaves headroom for
+    // every partial sum. Keep small terms unscaled to preserve subnormals
+    // when large, opposite-signed terms cancel.
+    #[cold]
+    fn overflow_sum(&self, mean: bool) -> f64 {
+        let scale = 2.0_f64.powi(self.n.ilog2() as i32 + 1);
+        let mut lower = f64::INFINITY;
+        let mut upper = f64::NEG_INFINITY;
+        let mut large = Stats::default();
+        let mut small = Stats::default();
+        for start in (0..self.n).step_by(CHUNK) {
+            self.scan(start, (self.n - start).min(CHUNK), |_, values| {
+                for &x in values {
+                    lower = lower.min(x);
+                    upper = upper.max(x);
+                    if x.abs() >= 1.0 {
+                        large.add(x / scale);
+                    } else {
+                        small.add(x);
+                    }
+                }
+            });
+        }
+        let hi = large.sum + large.correction;
+        let lo = small.sum + small.correction;
+        if mean {
+            let n = self.n as f64;
+            if !hi.is_finite() {
+                return hi;
+            }
+            let q = hi / n;
+            let remainder = (-q).mul_add(n, large.sum) + large.correction;
+            let average = (q + remainder / n) * scale + lo / n;
+            // A finite average is bounded by the sample extrema, including
+            // constant inputs within one ulp of the format limit.
+            average.max(lower).min(upper)
+        } else {
+            hi * scale + lo
+        }
+    }
+
     // Corrected two-pass population variance. The residual sum corrects for
     // rounding when the exact mean lies between representable floats.
     fn precise_variance(&self) -> f64 {
         let n = self.n as f64;
         let mean = self.reduce(Reduction::Mean, true);
+        if !mean.is_finite() {
+            return f64::NAN;
+        }
         let (linear, squares) = (0..self.n.div_ceil(CHUNK))
             .into_par_iter()
             .map(|j| {
@@ -357,6 +401,32 @@ impl<'a> Kernel<'a> {
                 || (Stats::default(), Stats::default()),
                 |(a, b), (c, d)| (a.merge(c, false, true), b.merge(d, false, true)),
             );
+        if !(squares.sum + squares.correction).is_finite() {
+            // Sum of squares may overflow even for a representable variance.
+            // Divide centered terms by a power of two >= sqrt(n) first.
+            let scale = 2.0_f64.powi((self.n.ilog2() as i32 + 2) / 2);
+            let mut scaled = Stats::default();
+            let mut first = None;
+            let mut constant = true;
+            for start in (0..self.n).step_by(CHUNK) {
+                self.scan(start, (self.n - start).min(CHUNK), |_, values| {
+                    for &x in values {
+                        constant &= *first.get_or_insert(x) == x;
+                        let d = (x - mean) / scale;
+                        scaled.add(d * d);
+                    }
+                });
+            }
+            if constant {
+                return 0.;
+            }
+            let residual = (linear.sum + linear.correction) / n;
+            if !scaled.sum.is_finite() || !residual.is_finite() {
+                return f64::INFINITY;
+            }
+            return ((scaled.sum + scaled.correction) * (scale * scale / n) - residual * residual)
+                .max(0.);
+        }
         let residual = (linear.sum + linear.correction) / n;
         let variance = (squares.sum + squares.correction) / n - residual * residual;
         if variance < 0. { 0. } else { variance }
@@ -381,6 +451,12 @@ impl<'a> Kernel<'a> {
                 s
             })
             .reduce(Stats::default, |a, b| a.merge(b, var, precise));
+        if var && !stats.m2.is_finite() {
+            return self.precise_variance();
+        }
+        if !var && !(stats.sum + stats.correction).is_finite() {
+            return self.overflow_sum(matches!(kind, Reduction::Mean));
+        }
         match kind {
             Reduction::Var => stats.m2 / self.n as f64,
             Reduction::Mean => (stats.sum + stats.correction) / self.n as f64,

@@ -4,14 +4,14 @@ import sys
 import weakref
 import numpy as np
 
+from .bridge import reject_masked
 from ._core import FileBatches, Column, ColumnBuilder, join_columns, filter_columns, frame_bytes, extend_batch, read_columns
 
 
 def _validated(data, encoding):
     if encoding not in ("packed", "delta"):
         raise ValueError("encoding must be 'packed' or 'delta'")
-    if np.ma.isMaskedArray(data) and np.ma.is_masked(data):
-        raise ValueError("masked input is unsupported")
+    reject_masked(data)
     if isinstance(data, np.ndarray) and data.dtype == np.int64 and data.ndim == 1 and data.flags.c_contiguous and data.flags.aligned:
         return data
     if hasattr(data, "__arrow_c_array__"):
@@ -25,7 +25,7 @@ def _validated(data, encoding):
     x = np.asarray(data)
     if x.ndim != 1 or (x.size and x.dtype.kind not in "iu"):
         raise TypeError("expected a one-dimensional integer column")
-    if x.dtype == np.uint64 and x.size and int(x.max()) > np.iinfo(np.int64).max:
+    if x.dtype.kind == "u" and x.dtype.itemsize >= 8 and x.size and int(x.max()) > 2**63 - 1:
         raise OverflowError("value outside signed int64")
     return np.require(x, dtype=np.int64, requirements=["C", "A"])
 
