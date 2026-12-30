@@ -39,22 +39,24 @@ external API groups separately as positive controls.
 ## What the timings include
 
 <!-- results:start -->
-VeloTensor medians for 10 million rows. Rayon used **6 threads** for compute and **6 threads** for I/O. The audit at `c3be140` used **7 threads**. The earlier reference suite below has its own settings.
+VeloTensor medians for 10 million rows. Rayon used **7 threads** for compute and **7 threads** for I/O. The audit at `c3be140` used **7 threads**. The reference suite below records its own settings.
 
 | Measurement | p50 (ms) | Timed work |
 |---|---:|---|
-| Cached Sum | 0.000192 | O(1) metadata lookup on a clean integer column |
-| Uncached Sum | 3.230187 | Full scan of compressed values with i128 accumulation |
-| I/O end-to-end | 4.140417 | Open files, read via vt.file_batches and build compressed columns |
-| Compute-only | 2.861958 | Build compressed columns from preloaded arrays, excluding file reads |
+| Cached Sum | 0.000194 | O(1) metadata lookup on a clean integer column |
+| Uncached Sum | 2.971833 | Full scan of compressed values with i128 accumulation |
+| I/O end-to-end | 3.722376 | Open files, read via vt.file_batches and build compressed columns |
+| Compute-only | 2.593646 | Build compressed columns from preloaded arrays, excluding file reads |
 
 Each row is timed independently. Cached lookup measures metadata access. Use the uncached row for scan comparisons.
 
-## Earlier reference suite
+Source revisions for the reference suite and compute matrix were `b9d6c6bd0e9e` and `b9d6c6bd0e9e` respectively. See the raw JSON for extension digests and compiler versions.
 
-Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 8
+## Reference suite
 
-Host load average (one minute) at start and finish was 9.19 and 8.29 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
+Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 6
+
+Host load average (one minute) at start and finish was 5.88 and 5.04 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
 
 6,400 timed trials, 100 per case. Tables show median wall time for 10,000,000 rows or 20,000,000 elements for fused math. All file comparisons use the same parallel `vt.file_batches` iterator. Build includes file opening, reads and frame construction. The gates also check VeloTensor’s direct file reader without a hint. Both paths must pass.
 
@@ -62,37 +64,37 @@ An additional 600 trials cover sequential `np.fromfile` and direct reads. Direct
 
 | Build control | Median ms | Peak RSS MB |
 |---|---:|---:|
-| Sequential pandas | 22.007250 | 351.78 |
-| Sequential Polars | 21.498251 | 321.21 |
-| Sequential VeloTensor | 20.607125 | 83.26 |
-| Sequential VeloTensor with hint | 21.397188 | 81.99 |
-| Direct from_files | 4.627562 | 77.45 |
-| Direct from_files with hint | 4.629688 | 76.63 |
+| Sequential pandas | 15.358166 | 344.57 |
+| Sequential Polars | 15.371208 | 312.49 |
+| Sequential VeloTensor | 14.545271 | 78.14 |
+| Sequential VeloTensor with hint | 14.804334 | 82.71 |
+| Direct from_files | 3.983812 | 75.86 |
+| Direct from_files with hint | 3.986313 | 75.50 |
 
 | Acceptance check | Measured | Required | Status |
 |---|---|---|---|
-| Batch build | iterator 4.8385 ms · native 4.6276 ms · slower path 1.76× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
-| NumPy float64 view | 0.000766 ms · shared storage | ≤1.5 ms | ✅ Pass |
-| Build peak RSS | 77.45 MB · 79.57% / 77.66% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
-| Scaled expression | 3.3079 ms · 5.55× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
-| Filter + group sum | 2.6777 ms · 3.63× Polars | ≤18 ms and faster than Polars | ✅ Pass |
-| Slowest metadata lookup | 0.000162 ms | ≤0.001 ms | ✅ Pass |
+| Batch build | iterator 4.0086 ms · native 3.9838 ms · slower path 1.85× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
+| NumPy float64 view | 0.000707 ms · shared storage | ≤1.5 ms | ✅ Pass |
+| Build peak RSS | 76.89 MB · 79.44% / 77.49% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
+| Scaled expression | 2.4502 ms · 5.60× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
+| Filter + group sum | 2.7532 ms · 3.80× Polars | ≤18 ms and faster than Polars | ✅ Pass |
+| Slowest metadata lookup | 0.000186 ms | ≤0.001 ms | ✅ Pass |
 
 RSS savings compare against pandas and Polars, in that order. The NumPy view check borrows an existing vector. Building a compressed frame is separate.
 
 | Workload | NumPy ms | pandas ms | Polars ms | VeloTensor ms | VT peak MB |
 |---|---:|---:|---:|---:|---:|
-| Scaled expression | 18.350687 | — | — | 3.307855 | 677.99 |
-| Combined expression | 40.902604 | — | — | 6.149562 | 677.59 |
-| NumPy view | 0.000011 | — | — | 0.000766 | 117.06 |
-| Resident frame | — | 0.021312 | 0.011645 | 3.309709 | 323.62 |
-| File batches | — | 8.629167 | 8.529730 | 4.838480 | 76.92 |
-| File build + sum | — | 10.507437 | 9.985854 | 4.357959 | 78.86 |
-| Filter + group sum | — | 24.249896 | 9.706979 | 2.677709 | 83.25 |
-| Sum | — | 1.151417 | 1.093063 | 0.000145 | 73.91 |
-| Mean | — | 3.951354 | 1.191646 | 0.000146 | 73.58 |
-| Minimum | — | 1.122291 | 1.407333 | 0.000161 | 73.60 |
-| Maximum | — | 1.221875 | 1.356042 | 0.000162 | 74.19 |
+| Scaled expression | 13.725521 | — | — | 2.450208 | 679.77 |
+| Combined expression | 29.749063 | — | — | 6.950000 | 679.72 |
+| NumPy view | 0.000009 | — | — | 0.000707 | 117.83 |
+| Resident frame | — | 0.020250 | 0.010354 | 2.834584 | 313.18 |
+| File batches | — | 7.836792 | 7.410687 | 4.008646 | 76.89 |
+| File build + sum | — | 9.174188 | 8.739646 | 4.296021 | 76.79 |
+| Filter + group sum | — | 19.031416 | 10.473229 | 2.753166 | 81.10 |
+| Sum | — | 0.920125 | 0.887375 | 0.000176 | 74.20 |
+| Mean | — | 3.468562 | 0.942771 | 0.000172 | 73.58 |
+| Minimum | — | 0.984354 | 1.183480 | 0.000186 | 74.01 |
+| Maximum | — | 0.969271 | 1.199750 | 0.000186 | 73.96 |
 
 Input columns store totals and extrema during compression. The individual reductions measure metadata access. Build + sum includes ingestion and the first lookup. The parallel iterator yields NumPy views to pandas and Polars. VeloTensor compresses the same column buffers directly inside reader workers.
 
@@ -132,34 +134,42 @@ Integer edits accept `None` or NaN as missing. Reductions skip missing rows.
 Filtered and nullable results do not publish cached summaries. Integer input
 constructors still reject floating and masked data. Tensor reductions propagate
 NaN and infinity. Neumaier improves summation accuracy but does not guarantee
-a correctly rounded result for every input.
+a correctly rounded result for every input. If a partial sum or sum of squares
+overflows, the reduction retries with power-of-two scaling. This may require
+another scan. Finite inputs can still have a sum or variance outside float64
+range. Individual arithmetic operations in an expression can also overflow.
+The native tensor API rejects masked values before coercion. Integer imports
+validate unsigned ranges before converting either byte order to int64.
 
-### Replacement audit on `438824f`
+### Replacement audit
 
-The [dispatch audit](benchmarks/RESULTS.md#replacement_readiness) returned
-`READY_FOR_CORE` with 0 compatibility delegates invoked across
-8 native workloads and 1 cached lookup.
-The audit also checks snapshot edits and exercises the fallback adapters
-separately. Run `python tests/test_replacement_audit.py` with the benchmark
-dependencies installed to check dispatch without timing any workloads.
-
-On Apple M5 Pro with 6 Rayon threads, the median over 100 runs of
-`(a * 2.5 + b) / sqrt(c)` on 20 million float64 elements was
-**2.441688 ms** versus **13.912437 ms** in NumPy (5.697878×).
-The [compute matrix](benchmarks/RESULTS.md#compute-matrix) recorded **6/6 VIP** and
-**9/10 overall**. Reaching 5.8× with this NumPy baseline would require
-lowering the median by 42.991379 µs.
+Run `python tests/test_replacement_audit.py` with benchmark dependencies installed
+to exercise core dispatch, snapshot edits and the seven external controls.
+See [recorded dispatch evidence](benchmarks/RESULTS.md#replacement_readiness)
+and the [compute matrix](benchmarks/RESULTS.md#compute-matrix) for the measured
+speedup, signed gap to 5.8×, timing distribution and allocation audit.
 Every warm call reads all inputs and recomputes the result using recycled
-output storage. The separate allocation check detected 0 bytes of full-size
-Rust allocations. This streaming kernel targets Apple Silicon on macOS.
+output storage. The streaming kernel targets Apple Silicon on macOS.
+
+### Reproducibility limits
+
+The [hardening runs](benchmarks/hardening-scaled.json) include the earlier
+Fused Math misses. On the same release wheel, the six-thread reference suite
+passed at 5.60×. The separate six-thread matrix measured 4.87× and 5.11×
+after a one-minute pause. The seven-thread matrix measured 5.53×.
+The 5.5× threshold passed for the published configuration with little margin.
+These are separate 100-trial runs on one machine. Thread count alone does
+not explain the variation. The 5.8× stretch goal remains open.
 
 ### Reproduce the replacement audit
 
 Build with the allocation counters as described below. Set the environment
-variable `RAYON_NUM_THREADS=6` for both commands to reproduce this run. Run
+variable `RAYON_NUM_THREADS=7` for the two extended audit commands. The reference suite uses 6 threads. Run
 `python benchmarks/bench_io_parity.py` followed by
-`python benchmarks/bench_matrix.py`. The latter reuses the I/O samples on
-matching hosts. Rerun both after changing the build. Find the timings in the
+`python benchmarks/bench_matrix.py`. The first stages `io-run.json` locally.
+The second reuses a staged run only if machine, versions, thread count,
+revision and build metadata match. It validates both suites together before
+merging them into `trials.json`. Rerun both after changing any code. Find the timings in the
 [replacement audit](benchmarks/RESULTS.md#replacement-audit) and the
 `io_parity` and `matrix` objects in [trials.json](benchmarks/trials.json).
 The [optional benchmark workflow](.github/workflows/benchmarks.yml) runs on
@@ -208,15 +218,29 @@ Use native CPU flags only for a local build.
 
 ```sh
 python -m pip install maturin numpy pytest pandas polars torch pyarrow psutil
-RUSTFLAGS="-C target-cpu=native" maturin develop --release --features allocation-audit
+export RUSTFLAGS="-C target-cpu=native"
+export RAYON_NUM_THREADS=6
+maturin develop --release --features allocation-audit
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 pytest -v
-RAYON_NUM_THREADS=8 python benchmarks/compare_all.py
+python benchmarks/compare_all.py
+export RAYON_NUM_THREADS=7
+python benchmarks/bench_io_parity.py
+python benchmarks/bench_matrix.py
+python benchmarks/compare_all.py --check
 ```
 
-The benchmark needs macOS or Linux for peak RSS. Use `--check` to verify
+Each suite records its own source revision and extension digest. The reference
+runner updates its own cases and embeds its six controls alongside the other
+suites. Run writers sequentially. Each output file is replaced atomically.
+If publication stops between files, use `--render` to regenerate the Markdown
+from the validated JSON. Use `--check` in CI to catch stale reports, missing
+evidence, changed thresholds and failed VIP gates. The four stretch targets
+are reported separately.
+
+The reference benchmark needs macOS or Linux for peak RSS. Use `--check` to verify
 the saved [measurements](benchmarks/trials.json) and reports. Failed
 acceptance checks return a nonzero exit status. See the
 [CI workflow](.github/workflows/ci.yml) and [MIT license](LICENSE).
