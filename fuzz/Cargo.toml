@@ -20,3 +20,10 @@ bench = false
 
 [workspace]
 members = ["."]
+
+[[bin]]
+name = "pipeline"
+path = "fuzz_targets/pipeline.rs"
+test = false
+doc = false
+bench = false

@@ -149,3 +149,6 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(linalg::matmul, module)?)?;
     module.add_class::<Expr>()
 }
+
+#[cfg(fuzzing)]
+pub use storage::check_pipeline;

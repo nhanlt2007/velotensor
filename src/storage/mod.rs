@@ -513,3 +513,6 @@ fn concurrent_roundtrips() {
         }
     });
 }
+
+#[cfg(fuzzing)]
+pub use ops::oracle::check_pipeline;

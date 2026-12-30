@@ -29,6 +29,17 @@ jobs:
           maturin build --release --locked --interpreter python --zig --compatibility manylinux_2_28 --auditwheel check --out wheels
           auditwheel show wheels/*.whl
           python tools/wheel_manifest.py wheels --require-platform manylinux_2_28_x86_64
+      - name: Exercise the CPython 3.12 wheel on glibc 2.28
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        run: |
+          python -m pip download --only-binary=:all: --no-deps --dest numpy-wheel numpy==1.26.4
+          docker run --rm --network none -v "$PWD/wheels:/w:ro" -v "$PWD/numpy-wheel:/deps:ro" \
+            -v "$PWD/tools/wheel_smoke.py:/smoke.py:ro" \
+            quay.io/pypa/manylinux_2_28_x86_64:latest /bin/bash -ec '
+              export PATH=/opt/python/cp312-cp312/bin:$PATH
+              python -m pip install --no-index --no-deps /deps/*.whl /w/*.whl
+              python -I /smoke.py
+            '
       - name: Build runner-native candidate
         if: runner.os != 'Linux'
         run: |

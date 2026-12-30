@@ -55,3 +55,15 @@ Cargo.lock aligned. Add migration notes to [the changelog](CHANGELOG.md).
   rounds of 20 cycles. Growth above 16 MiB or any retained tracked array
   fails. This checks process growth independently of the VIP peak budget.
   Neither this check nor concurrent reader tests prove race or leak freedom.
+- For the second differential target run `python fuzz/seed.py` followed by
+  `cargo +nightly fuzz run pipeline -- -runs=100000 -max_len=4096 -seed=1730`.
+  It compares nullable selections, snapshot edits, dense join projection and
+  shared expression nodes against scalar outputs. Hypothesis checks full
+  inner/left joins with duplicates and edited keys at the Python API.
+- Install nightly rust-src. On Apple Silicon run
+  `RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 cargo +nightly test --locked -Zbuild-std --target aarch64-apple-darwin --lib`.
+  This covers the Rust tests, including concurrent cache refresh on the same
+  snapshot. Python and external consumer threads remain outside that scope.
+- The Linux CPython 3.12 candidate also exercises compressed reductions and
+  expression evaluation on glibc 2.28 with NumPy 1.26.4, in a container
+  with networking disabled. Other Python versions run on the hosted OS.

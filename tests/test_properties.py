@@ -65,3 +65,43 @@ def test_strided_fused_and_compensated(values, step):
     ref = (x * 2.5 + x) / np.sqrt(abs(x) + 1)
     np.testing.assert_allclose(expr.eval(), ref, rtol=1e-12, atol=1e-12)
     assert a.recompute_exact() == math.fsum(values[::step])
+
+
+nullable_keys = st.lists(st.one_of(st.none(), st.integers(-4, 4)), max_size=48)
+
+
+@checks
+@given(nullable_keys, nullable_keys, st.sampled_from(["inner", "left"]),
+       st.sampled_from(["packed", "delta"]))
+def test_selected_nullable_join_after_edit(left, right, how, encoding):
+    """Compare duplicate expansion, missing keys and order with a nested loop."""
+    def frame(values, name):
+        # The input contract requires dense integers. Nulls enter via edits.
+        data = {"k": [0 if v is None else v for v in values], name: list(range(len(values)))}
+        df = vt.DataFrame(data, encodings={"k": encoding})
+        for j, key in enumerate(values):
+            if key is None:
+                df.set_item("k", j, None)
+        return df
+
+    a = frame(left, "i")
+    b = frame(right, "j")
+    selected = a.filter("i", ">=", 1).filter("i", "<", 40)
+    snapshot = selected["k"]
+    rows = list(enumerate(left))[1:40]
+    if rows:
+        selected.set_item("k", 0, None)
+        rows[0] = (rows[0][0], None)
+    selected.append({"k": 0, "i": -1})
+    rows.append((-1, 0))
+    actual = selected.join(b, "k", how)
+    expected = []
+    for i, key in rows:
+        matches = [j for j, k in enumerate(right) if k is not None and key == k]
+        if not matches and how == "left":
+            matches = [None]
+        expected.extend((key, i, j) for j in matches)
+    assert snapshot.to_numpy().tolist() == left[1:40]
+    assert a["k"].to_numpy().tolist() == left
+    columns = [actual[k].to_numpy().tolist() for k in ("k", "i", "j")]
+    assert list(zip(*columns, strict=True)) == expected

@@ -69,6 +69,7 @@ jobs:
           cargo fmt --manifest-path fuzz/Cargo.toml --check
           python fuzz/seed.py
           cargo fuzz run packed -- -runs=50000 -max_len=4096 -seed=1729
+          cargo fuzz run pipeline -- -runs=50000 -max_len=4096 -seed=1730
       - name: Check Python runtime dependencies
         run: |
           python -m pip install pip-audit
@@ -77,3 +78,22 @@ jobs:
       - uses: taiki-e/install-action@cargo-audit
       - name: Check Cargo.lock against RustSec
         run: cargo audit --file Cargo.lock
+
+  thread-safety:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: ThreadSanitizer with instrumented Rust standard library
+        env:
+          RUSTFLAGS: -Zsanitizer=thread
+          TSAN_OPTIONS: halt_on_error=1
+        run: cargo test --locked -Zbuild-std --target "$(rustc -vV | sed -n 's/^host: //p')" --lib

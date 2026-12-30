@@ -368,3 +368,6 @@ impl Dense {
         Column(Arc::new(out))
     }
 }
+
+#[cfg(any(test, fuzzing))]
+pub(crate) mod oracle;
