@@ -10,11 +10,18 @@ import sys
 from zipfile import ZipFile
 
 
-def identity(wheel):
+def identity(wheel, required_platform=None):
     with ZipFile(wheel) as archive:
         entries = archive.namelist()
         if len(entries) != len(set(entries)) or archive.testzip():
             raise ValueError("invalid wheel archive")
+        if required_platform:
+            header, = (n for n in entries if n.endswith(".dist-info/WHEEL"))
+            tags = BytesParser().parsebytes(archive.read(header)).get_all("Tag", [])
+            platforms = wheel.stem.rsplit("-", 1)[-1].split(".")
+            if (required_platform not in platforms or not tags
+                    or any(required_platform not in tag.rsplit("-", 1)[-1].split(".") for tag in tags)):
+                raise ValueError("unexpected wheel platform")
         metadata, = (name for name in entries if name.endswith(".dist-info/METADATA"))
         info = BytesParser().parsebytes(archive.read(metadata))
         if info["Name"] != "velotensor" or not wheel.name.startswith(f"velotensor-{info['Version']}-"):
@@ -34,9 +41,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--require-platform")
     args = parser.parse_args()
     wheel, = args.folder.glob("*.whl")
-    record = identity(wheel)
+    record = identity(wheel, args.require_platform)
     manifest = args.folder / "manifest.json"
     checksum = args.folder / "SHA256SUMS"
     line = f"{record['sha256']}  {wheel.name}\n"

@@ -479,3 +479,37 @@ pub fn extend_batch<'py>(
     drop(guards);
     next()
 }
+
+#[cfg(any(test, fuzzing))]
+pub fn check_packed(values: &[i64]) {
+    for delta in [false, true] {
+        let mut packed = Packed {
+            delta,
+            input_sum: Some(0),
+            ..Packed::default()
+        };
+        packed.extend_input(values);
+        assert!(packed.iter().eq(values.iter().copied().map(Some)));
+        assert_eq!(
+            packed.totals(),
+            (values.iter().copied().map(i128::from).sum(), values.len())
+        );
+    }
+}
+
+#[test]
+fn concurrent_roundtrips() {
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for worker in 0..4 {
+            let start = &barrier;
+            scope.spawn(move || {
+                start.wait();
+                for n in [0, 63, 64, 255, 256, 257, 65537] {
+                    let xs: Vec<_> = (0..n).map(|i| i * 17 - worker).collect();
+                    check_packed(&xs);
+                }
+            });
+        }
+    });
+}

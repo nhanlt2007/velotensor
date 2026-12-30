@@ -24,3 +24,6 @@ opt-level = 3
 
 [features]
 allocation-audit = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }

@@ -19,3 +19,7 @@ __pycache__/
 /benchmarks/machine-io.json
 
 /.hypothesis/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/coverage/

@@ -1,0 +1,22 @@
+[package]
+name = "velotensor-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vt = { package = "velotensor", path = ".." }
+
+[[bin]]
+name = "packed"
+path = "fuzz_targets/packed.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

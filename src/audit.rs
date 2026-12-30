@@ -17,17 +17,21 @@ fn record(n: usize) {
 unsafe impl GlobalAlloc for Audit {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         record(l.size());
+        // SAFETY: Forward the caller’s valid layout without modification.
         unsafe { System.alloc(l) }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         record(l.size());
+        // SAFETY: System provides zero initialization for this same layout.
         unsafe { System.alloc_zeroed(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        // SAFETY: The original System pointer and layout are passed through.
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
         record(n);
+        // SAFETY: The live System allocation, layout and requested size are unchanged.
         unsafe { System.realloc(p, l, n) }
     }
 }

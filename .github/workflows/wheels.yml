@@ -22,7 +22,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: dtolnay/rust-toolchain@stable
+      - name: Build and inspect manylinux candidate
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install "maturin>=1.9,<2" "ziglang==0.14.1" "auditwheel>=6"
+          maturin build --release --locked --interpreter python --zig --compatibility manylinux_2_28 --auditwheel check --out wheels
+          auditwheel show wheels/*.whl
+          python tools/wheel_manifest.py wheels --require-platform manylinux_2_28_x86_64
       - name: Build runner-native candidate
+        if: runner.os != 'Linux'
         run: |
           python -m pip install "maturin>=1.9,<2"
           maturin build --release --locked --interpreter python --out wheels

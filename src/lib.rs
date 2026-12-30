@@ -1,3 +1,7 @@
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
+#[cfg(fuzzing)]
+pub use storage::check_packed;
 #[cfg(feature = "allocation-audit")]
 mod audit;
 mod fusion;

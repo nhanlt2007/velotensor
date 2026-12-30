@@ -19,9 +19,10 @@ Cargo.lock aligned. Add migration notes to [the changelog](CHANGELOG.md).
    runners supply portability evidence only.
 4. Dispatch [candidate wheels](.github/workflows/wheels.yml) on the reviewed
    revision. It builds and tests CPython 3.10–3.14 wheels on all three OSes.
-   These are runner-native candidates. Check Linux platform tags before
-   distribution. Require an audited manylinux build before publishing
-   Linux wheels to PyPI. The workflow never publishes packages.
+   Linux x86-64 uses Zig with a glibc 2.28 baseline, maturin auditwheel
+   checks, platform checks inside and outside the archive and an auditwheel
+   dependency report. macOS and Windows use native builds. The workflow
+   never publishes packages.
 5. Download one artifact per target into a separate directory. Check its
    recorded commit, architecture, version and lockfile hash. Run
    `python tools/wheel_manifest.py DIRECTORY --verify` and
@@ -34,3 +35,23 @@ Cargo.lock aligned. Add migration notes to [the changelog](CHANGELOG.md).
    build in a clean environment and rerun the affected regression tests.
    Yank a faulty published version, notify users and issue a new version.
    Never replace a released wheel in place.
+
+## Safety checks
+
+- Install cargo-fuzz, run `python fuzz/seed.py` and
+  `cargo +nightly fuzz run packed -- -runs=100000 -max_len=4096 -seed=1729`.
+  The oracle compares decoded integers and i128 totals with the input for
+  both delta modes. Preserve failing inputs as regression tests.
+- Review each unsafe site with all features enabled. SIMD loads require
+  feature dispatch and exact lane counts. The assembly writer requires
+  disjoint output tiles and equal input lengths. The audit allocator
+  forwards layouts and pointers unchanged. NumPy views must retain the
+  PyO3 owner until the last view dies. A reference count under the GIL
+  cannot rule out external raw pointers. Keep borrowed inputs stable
+  throughout evaluation. Synchronize writers externally.
+- Linux runs Rust ASan with leak detection. With psutil installed, run
+  `python tools/memory_soak.py --rounds 500` for an extended Python check.
+  After 100 warmup cycles, compare median RSS of the first and last five
+  rounds of 20 cycles. Growth above 16 MiB or any retained tracked array
+  fails. This checks process growth independently of the VIP peak budget.
+  Neither this check nor concurrent reader tests prove race or leak freedom.
