@@ -8,6 +8,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks"))
 try:
+    import bench_fused_stability as stability
     import compare_all
     import metrics
     from verification import verify_extended
@@ -118,3 +119,21 @@ def test_staged_io_does_not_delete_matrix(tmp_path, monkeypatch):
     metrics.publish("io_parity", data["io_parity"])
     assert json.loads(metrics.io_path().read_bytes()) == data["io_parity"]
     assert path.read_bytes() == before
+
+
+def test_stability_requires_every_pair_and_recomputes_statistics():
+    matrix = saved()["matrix"]
+    rows = [{"order": stability.order(i), "cases": matrix["cases"]["scaled"]}
+            for i in range(stability.ROUNDS)]
+    report = dict(meta=matrix["meta"], elements=20_000_000, rounds=rows)
+    with pytest.raises(ValueError, match="four consecutive"):
+        stability.verify(dict(report, rounds=rows[:-1]))
+    rows[1]["order"] = rows[0]["order"]
+    with pytest.raises(ValueError, match="order"):
+        stability.verify(report)
+    rows[1]["order"] = stability.order(1)
+    with pytest.raises(ValueError, match="duplicate"):
+        stability.verify(report)
+    rows[0]["cases"]["numpy"]["speedup_x"] *= 2
+    with pytest.raises(ValueError, match="scaled/numpy"):
+        stability.verify(report)
