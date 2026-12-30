@@ -100,3 +100,22 @@ def fused_summary(suite):
             f"{gap:+.6f} µs. Maximum absolute error was {vt['error']:.6g}. "
             f"The separate warm allocation check detected {vt['temporary_array_bytes']} bytes "
             "of full-size Rust allocations with recycled output storage.")
+
+
+def measurement_scope(data):
+    """Use the same recorded medians and scope labels in both reports."""
+    if not all(key in data for key in ("measurement_scope", "matrix", "io_parity")):
+        return []
+    threads = data["matrix"]["meta"]["rayon"]
+    io_threads = data["io_parity"]["meta"]["rayon"]
+    prior = data["historical_rayon_threads"]["c3be140"]["matrix"]
+    lines = [f"VeloTensor medians for 10 million rows. Rayon used **{threads} threads** "
+             f"for compute and **{io_threads} threads** for I/O. The audit at `c3be140` "
+             f"used **{prior} threads**. The earlier reference suite below has its own settings.",
+             "", "| Measurement | p50 (ms) | Timed work |",
+             "|---|---:|---|"]
+    for name, (suite, case, description) in data["measurement_scope"].items():
+        value = data[suite]["cases"][case]["velotensor"]["p50_ms"]
+        lines.append(f"| {name} | {value:.6f} | {description} |")
+    return lines + ["", "Each row is timed independently. Cached lookup measures metadata access. "
+                    "Use the uncached row for scan comparisons.", ""]

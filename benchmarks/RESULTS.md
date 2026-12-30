@@ -1,5 +1,20 @@
 # VeloTensor performance audit
 
+VeloTensor is an **Audit-First SIMD Compute Kernel** for selected workloads alongside NumPy, pandas and Polars. See [What Is Core vs. Delegated](../README.md#what-is-core-vs-delegated) and the [dispatch audit](#replacement_readiness).
+
+VeloTensor medians for 10 million rows. Rayon used **6 threads** for compute and **6 threads** for I/O. The audit at `c3be140` used **7 threads**. The earlier reference suite below has its own settings.
+
+| Measurement | p50 (ms) | Timed work |
+|---|---:|---|
+| Cached Sum | 0.000192 | O(1) metadata lookup on a clean integer column |
+| Uncached Sum | 3.230187 | Full scan of compressed values with i128 accumulation |
+| I/O end-to-end | 4.140417 | Open files, read via vt.file_batches and build compressed columns |
+| Compute-only | 2.861958 | Build compressed columns from preloaded arrays, excluding file reads |
+
+Each row is timed independently. Cached lookup measures metadata access. Use the uncached row for scan comparisons.
+
+## Earlier reference suite
+
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 8
 
 Host load average (one minute) at start and finish was 9.19 and 8.29 on 15 logical CPUs. Concurrent work can affect these sequential measurements.

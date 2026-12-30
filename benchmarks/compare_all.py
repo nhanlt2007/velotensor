@@ -202,7 +202,13 @@ def render(check):
                 "The parallel iterator yields NumPy views to pandas and Polars. VeloTensor compresses the same column buffers directly inside reader workers.", "",
                 "[Detailed results and methodology](benchmarks/RESULTS.md) · "
                 "[Raw trials](benchmarks/trials.json)", ""]
-    lines = ["# VeloTensor performance audit", "", *common, "[Raw measurements](trials.json) · "
+    from sprint_report import measurement_scope, section
+    scope = measurement_scope(data)
+    lines = ["# VeloTensor performance audit", "",
+             "VeloTensor is an **Audit-First SIMD Compute Kernel** for selected workloads "
+             "alongside NumPy, pandas and Polars. See [What Is Core vs. Delegated]"
+             "(../README.md#what-is-core-vs-delegated) and the [dispatch audit](#replacement_readiness).",
+             "", *scope, "## Earlier reference suite", "", *common, "[Raw measurements](trials.json) · "
              "[Runner](compare_all.py) · [Project](../README.md)", ""]
     for suite, title in (("tensor", "Fused expressions"), ("borrow", "NumPy view"),
                          ("resident", "Resident NumPy inputs"), ("files", "File batches")):
@@ -241,8 +247,8 @@ def render(check):
               "are outside that counter. Peak RSS includes imports, setup, warmups and timed outputs in decimal MB.",
               "- The [Python iterator comparison](check_hint.py) ([raw trials](hint-trials.json)) includes sequential `from_batches` and direct `from_files`. "
               "Do not extrapolate native file latency to Python producers or network streams.", ""]
-    from sprint_report import section
     lines.extend(section(data))
+    summary = scope + ["## Earlier reference suite", ""] + summary
     readme = HERE.parent / "README.md"
     start, end = "<!-- results:start -->", "<!-- results:end -->"
     before, middle = readme.read_text(encoding="utf-8").split(start)

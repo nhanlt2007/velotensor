@@ -7,9 +7,12 @@
 [![PyO3](assets/pyo3.svg)](src/lib.rs)
 [![MIT](assets/mit.svg)](LICENSE)
 
-VeloTensor fuses NumPy-style expressions into parallel Rust loops and packs
-integer columns for analytical queries. Borrow a NumPy vector, build an
-expression and evaluate it directly into its output.
+VeloTensor is an **Audit-First SIMD Compute Kernel** for fused float64
+expressions and compressed integer analytics. Use it alongside NumPy, pandas
+and Polars for the core workloads listed below. Keep those libraries for
+general array and dataframe operations. VeloTensor does not replace them.
+
+Borrow three NumPy arrays and evaluate a fused expression in Rust.
 
 ```python
 import velotensor as vt
@@ -20,11 +23,35 @@ y = ((a * 2.5 + b) / vt.sqrt(c)).eval()
 Use `.sum()` in place of `.eval()` to reduce directly.
 Inputs must be aligned native float64 arrays of matching shape.
 
-## Why switch from NumPy / pandas / Polars?
+## What Is Core vs. Delegated
 
-The following table is the earlier reference suite. See the [current sprint measurements](benchmarks/RESULTS.md#replacement-audit) for separate I/O and full-scan timings.
+The [dispatch audit](benchmarks/RESULTS.md#replacement_readiness) observed
+`CORE_FALLBACK_COUNT=0` across nine core workloads. It also exercised seven
+external API groups separately as positive controls.
+
+| Path | Count | Audited operations |
+|---|---:|---|
+| NATIVE | 8 | `array`, `dot`, `norm`, `matmul` / `@`, fused math, filter + groupby, `file_batches`, `recompute_exact` |
+| CACHED_O1 | 1 | `sum(cached=True)` on a clean compressed integer column |
+| SHIM_MUTABLE | 2 | `set_item`, `append` replace snapshots through Rust edits |
+| DELEGATED_FALLBACK | 7 | Under `vt.compat` — `ufunc`, `numpy.*`, `linalg.*`, `fft.*`, `random.*`, `pandas`, `polars` |
+
+## What the timings include
 
 <!-- results:start -->
+VeloTensor medians for 10 million rows. Rayon used **6 threads** for compute and **6 threads** for I/O. The audit at `c3be140` used **7 threads**. The earlier reference suite below has its own settings.
+
+| Measurement | p50 (ms) | Timed work |
+|---|---:|---|
+| Cached Sum | 0.000192 | O(1) metadata lookup on a clean integer column |
+| Uncached Sum | 3.230187 | Full scan of compressed values with i128 accumulation |
+| I/O end-to-end | 4.140417 | Open files, read via vt.file_batches and build compressed columns |
+| Compute-only | 2.861958 | Build compressed columns from preloaded arrays, excluding file reads |
+
+Each row is timed independently. Cached lookup measures metadata access. Use the uncached row for scan comparisons.
+
+## Earlier reference suite
+
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 8
 
 Host load average (one minute) at start and finish was 9.19 and 8.29 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
@@ -72,7 +99,7 @@ Input columns store totals and extrema during compression. The individual reduct
 [Detailed results and methodology](benchmarks/RESULTS.md) · [Raw trials](benchmarks/trials.json)
 <!-- results:end -->
 
-## Drop-In vs. Fallback Matrix
+## API scope and limits
 
 | Operation | Execution | Scope |
 |---|---|---|

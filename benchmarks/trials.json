@@ -13329,5 +13329,27 @@
       "io_parity": 6,
       "matrix": 6
     }
+  },
+  "measurement_scope": {
+    "Cached Sum": [
+      "matrix",
+      "sum",
+      "O(1) metadata lookup on a clean integer column"
+    ],
+    "Uncached Sum": [
+      "matrix",
+      "uncached",
+      "Full scan of compressed values with i128 accumulation"
+    ],
+    "I/O end-to-end": [
+      "io_parity",
+      "parallel",
+      "Open files, read via vt.file_batches and build compressed columns"
+    ],
+    "Compute-only": [
+      "io_parity",
+      "resident",
+      "Build compressed columns from preloaded arrays, excluding file reads"
+    ]
   }
 }
