@@ -96,4 +96,5 @@ jobs:
         env:
           RUSTFLAGS: -Zsanitizer=thread
           TSAN_OPTIONS: halt_on_error=1
-        run: cargo test --locked -Zbuild-std --target "$(rustc -vV | sed -n 's/^host: //p')" --lib
+        run: |
+          cargo test --locked -Zbuild-std --target "$(rustc -vV | sed -n 's/^host: //p')" --lib
