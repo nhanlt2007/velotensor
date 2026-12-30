@@ -9,7 +9,8 @@ from time import perf_counter_ns
 
 import numpy as np
 
-from metrics import HERE, REPS, metadata, peak, publish, stats
+from metrics import HERE, REPS, metadata, peak, publish, stats, io_path
+from verification import matrix_targets
 
 VT = "velotensor"
 
@@ -38,14 +39,14 @@ def float_sum(engine):
 def main():
     os.environ.setdefault("RAYON_NUM_THREADS", "7")
     import bench_phase2 as fixture
-    path = HERE / ("machine.json" if os.getenv("VT_ARTIFACT") else "trials.json")
+    path = io_path()
     meta = metadata()
     if fixture.N != 10_000_000:
         raise ValueError("expected 10M rows")
-    io = json.loads(path.read_text(encoding="utf-8")).get("io_parity") if path.exists() else None
+    io = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     if not io or io["meta"] != meta:
         subprocess.run([sys.executable, HERE/"bench_io_parity.py"], check=True)
-        io = json.loads(path.read_text(encoding="utf-8"))["io_parity"]
+        io = json.loads(path.read_text(encoding="utf-8"))
     print(json.dumps(meta), flush=True)
     print("I/O parity from bench_io_parity.py, 100 samples per engine per mode.")
     cases = {}
@@ -105,25 +106,7 @@ def main():
             bench(op, (VT,))
         if cases["sum"][VT]["check"] != cases["uncached"][VT]["check"]:
             raise ValueError("cached and scanned sums disagree")
-    batch = io["cases"]["parallel"]
-    p = batch[VT]["p50_ms"]
-    build = max(p, cases["direct"][VT]["p50_ms"])
-    rss = max(batch[VT]["peak"], cases["direct"][VT]["peak"])
-    speed = cases["scaled"]["numpy"]["speedup_x"]
-    scale = cases["scaled"][VT]
-    filt = cases["filter_group"][VT]["p50_ms"]
-    targets = {
-        "Batch <=12 ms and >=1.6x Polars": build <= 12 and batch["polars"]["p50_ms"] >= 1.6*build,
-        "Zero copy <=1.5 ms": cases["zero_copy"][VT]["p50_ms"] <= 1.5,
-        "Peak <=95 MB and >=70% savings": rss <= 95 and all(rss <= .3*batch[e]["peak"] for e in ("pandas","polars")),
-        "Fused <=8 ms, >=5.5x, no full tensor": scale["p50_ms"] <= 8 and speed >= 5.5 and scale["temporary_array_bytes"] == 0,
-        "Filter <=18 ms and faster than Polars": filt <= 18 and filt < cases["filter_group"]["polars"]["p50_ms"],
-        "Metadata <=0.001 ms": max(cases[k][VT]["p50_ms"] for k in ("sum","mean","min","max")) <= .001,
-        "Shared iterator <=6 ms and >=1.6x Polars": p <= 6 and batch["polars"]["speedup_x"] >= 1.6,
-        "Peak <=80 MB": rss <= 80,
-        "Fused >=5.8x": speed >= 5.8,
-        "Filter <=5 ms": filt <= 5,
-    }
+    targets = matrix_targets(io, cases)
     for label, passed in targets.items():
         print("PASS" if passed else "MISS", label)
     # A separate process keeps profiling hooks out of the timed workers.
@@ -133,7 +116,7 @@ def main():
     print("fallback_count =", report["fallback_count"])
     print("REPLACEMENT_VERDICT:", report["verdict"])
     publish("matrix", dict(meta=meta, cases=cases, targets=targets),
-            readiness=report)
+            readiness=report, io=io)
     if not all(r["ok"] for r in report["cases"].values()):
         sys.exit(1)
     if not all(list(targets.values())[:6]):

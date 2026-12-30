@@ -20,7 +20,10 @@ def main():
             source[k].tofile(Path(directory) / k)
         dim["rate"].tofile(Path(directory) / "rate")
         del source, dim
-        measure_controls(directory)
+        from metrics import atomic_write
+        trials = measure_controls(directory)
+        atomic_write(Path(__file__).with_name("hint-trials.json"),
+                     json.dumps(trials, indent=2, allow_nan=False) + "\n")
 
 
 def measure_controls(directory):
@@ -41,8 +44,7 @@ def measure_controls(directory):
         trials[name] = result
         print(name, np.median(result["times"]), result["peak"], flush=True)
     assert trials["known"]["size"] == trials["unknown"]["size"]
-    Path(__file__).with_name("hint-trials.json").write_text(
-        json.dumps(trials, indent=2) + "\n", encoding="utf-8")
+    return trials
 
 
 if __name__ == "__main__":

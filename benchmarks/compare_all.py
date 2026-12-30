@@ -10,6 +10,8 @@ from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
+from metrics import atomic_write, build_info
+from verification import verify_extended, verify_build
 
 HERE = Path(__file__).resolve().parent
 RAW = HERE / "trials.json"
@@ -34,7 +36,8 @@ def measure():
     import check_hint
 
     results = {}
-    meta = dict(system=platform.system(), arch=platform.machine(), python=platform.python_version(),
+    controls = {}
+    meta = dict(build=build_info(), system=platform.system(), arch=platform.machine(), python=platform.python_version(),
                 rows=frame.N, elements=tensor.N, batch=frame.BATCH, repeats=REPS,
                 threads=os.getenv("RAYON_NUM_THREADS", "default"),
                 versions={k: version(k) for k in ("numpy", "pandas", "polars", VT)})
@@ -61,7 +64,7 @@ def measure():
             validate_row(name, task, row)
             results[name][task] = row
             if name == "files" and task == "build":
-                check_hint.measure_controls(env["VT_DATA"])
+                controls.update(check_hint.measure_controls(env["VT_DATA"]))
     for name in ("tensor", "borrow", "resident"):
         suite(name)
     with tempfile.TemporaryDirectory() as directory:
@@ -74,8 +77,21 @@ def measure():
         suite("files")
     meta["load_end"] = os.getloadavg()[0]
     payload = dict(meta=meta, suites=results)
-    payload["acceptance"] = gates(results)
-    RAW.write_text(json.dumps(payload, allow_nan=False, indent=2)+"\n", encoding="utf-8")
+    payload["controls"] = controls
+    payload["acceptance"] = gates(results, controls)
+    merge_report(payload)
+
+
+def merge_report(updates):
+    data = json.loads(RAW.read_text(encoding="utf-8"))
+    data.update(updates)
+    if not data["meta"].get("build") or not data["matrix"]["meta"].get("build"):
+        # During migration, never attach new build metadata to old samples.
+        raise ValueError("measure both suites before migrating legacy data")
+    # Validate the merged snapshot before writing any tracked file.
+    text = json.dumps(data, allow_nan=False, indent=2) + "\n"
+    render(False, data)
+    atomic_write(RAW, text)
 
 
 def validate_row(name, task, row):
@@ -87,13 +103,13 @@ def validate_row(name, task, row):
         if t.shape != (REPS,) or not np.all(np.isfinite(t) & (t > 0)) or not rec["peak"] > 0:
             raise ValueError(f"invalid measurements for {task} {label}")
         if name == "tensor":
-            if not np.isfinite(rec["error"]):
+            if not 0 <= rec["error"] < 1e-12:
                 raise ValueError("nonfinite tensor error")
         else:
             np.testing.assert_allclose(np.asarray(rec["check"], dtype=float), np.asarray(ref["check"], dtype=float), rtol=1e-10, atol=1e-8, equal_nan=True)
             if name == "borrow" and not rec["shared"]:
                 raise ValueError("copy detected")
-            if name != "borrow" and rec["digest"] != ref["digest"]:
+            if name != "borrow" and (len(rec["digest"]) != 64 or rec["digest"] != ref["digest"]):
                 raise ValueError(f"ordered output mismatch for {task} {label}")
 
 
@@ -101,10 +117,9 @@ def median(row, engine=VT):
     return float(np.median(row[engine]["times"]))
 
 
-def gates(s):
+def gates(s, iterator):
     files = s["files"]
     build = files["build"]
-    iterator = json.loads((HERE/"hint-trials.json").read_text(encoding="utf-8"))
     for variant in ("known", "unknown", "native", "native_hint", "pandas", "polars"):
         trial = iterator[variant]
         t = np.asarray(trial["times"])
@@ -137,8 +152,14 @@ def gates(s):
     ]
 
 
-def render(check):
-    data = json.loads(RAW.read_text(encoding="utf-8"))
+def render(check, data=None):
+    if data is None:
+        data = json.loads(RAW.read_text(encoding="utf-8"))
+    verify_extended(data)
+    verify_build(data["meta"])
+    iterator = data["controls"]
+    if set(iterator) != {"known", "unknown", "native", "native_hint", "pandas", "polars"}:
+        raise ValueError("unexpected controls")
     suites, meta = data["suites"], data["meta"]
     if meta["reader"] != "parallel":
         raise ValueError("unexpected file reader")
@@ -152,7 +173,7 @@ def render(check):
     for task in ("build", "group", "filter_group"):
         if suites["files"][task][VT]["digest"] != suites["resident"][task][VT]["digest"]:
             raise ValueError(f"inconsistent fixture or output for {task}")
-    verdict = gates(suites)
+    verdict = gates(suites, iterator)
     if data["acceptance"] != verdict:
         raise ValueError("recorded gates disagree with timings")
     count = sum(len(rec["times"]) for tasks in suites.values()
@@ -162,7 +183,6 @@ def render(check):
     platform_line = (f"{meta['system']} {meta['arch']} · Python {meta['python']} · "
                      + " · ".join(f"{k} {v}" for k, v in meta["versions"].items())
                      + f" · Rayon threads {meta['threads']}")
-    iterator = json.loads((HERE/"hint-trials.json").read_text(encoding="utf-8"))
     load = (f"Host load average (one minute) at start and finish was {meta['load_start']:.2f} "
             f"and {meta['load_end']:.2f} on {meta['logical_cpus']} logical CPUs. "
             "Concurrent work can affect these sequential measurements.")
@@ -245,7 +265,7 @@ def render(check):
               f"bytes in Rust allocations of at least {meta['elements']*8:,} bytes. "
               "This tests full-size intermediate arrays only. DAG metadata, scheduler overhead and smaller allocations "
               "are outside that counter. Peak RSS includes imports, setup, warmups and timed outputs in decimal MB.",
-              "- The [Python iterator comparison](check_hint.py) ([raw trials](hint-trials.json)) includes sequential `from_batches` and direct `from_files`. "
+              "- The [Python iterator comparison](check_hint.py) (`controls` in [raw trials](trials.json)) includes sequential `from_batches` and direct `from_files`. "
               "Do not extrapolate native file latency to Python producers or network streams.", ""]
     lines.extend(section(data))
     summary = scope + ["## Earlier reference suite", ""] + summary
@@ -259,7 +279,7 @@ def render(check):
             if path.read_text(encoding="utf-8") != text:
                 raise ValueError(f"stale report {path.name}")
         else:
-            path.write_text(text, encoding="utf-8")
+            atomic_write(path, text)
     print(f"Verified {count:,} trials.")
     for row in verdict:
         # Keep CLI logs portable when Windows redirects stdout to a legacy
@@ -271,7 +291,12 @@ def render(check):
             except UnicodeEncodeError:
                 text = text.translate(str.maketrans({"≤": "<=", "≥": ">=", "×": "x", "·": "-"}))
         print("PASS" if row[-1] else "FAIL", text)
-    return all(row[-1] for row in verdict)
+    targets = data["matrix"]["targets"]
+    print("Verified 3,700 extended trials, 600 controls and dispatch evidence.")
+    print("Extended gates:", sum(targets.values()), "of", len(targets))
+    from verification import matrix_targets
+    computed = matrix_targets(data["io_parity"], data["matrix"]["cases"])
+    return all(row[-1] for row in verdict) and all(list(computed.values())[:6])
 
 
 if __name__ == "__main__":
