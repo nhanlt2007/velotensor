@@ -278,9 +278,13 @@ impl<'a> Kernel<'a> {
                 let (tiles, tail) = out[head..].as_chunks_mut::<32>();
                 let base = head + tiles.len() * 32;
                 let scale = *scale;
-                const GROUP: usize = 256;
+                // Split the stream into 32 KiB output groups. Limit each
+                // Rayon job to 16 groups so another worker can take a
+                // delayed chunk without splitting a cache line.
+                const GROUP: usize = 128;
                 tiles
                     .par_chunks_mut(GROUP)
+                    .with_max_len(16)
                     .enumerate()
                     .for_each(|(j, group)| {
                         let first = head + j * GROUP * 32;
@@ -465,8 +469,8 @@ impl<'a> Kernel<'a> {
     }
 }
 
-// Stream pairs of NEON registers to avoid keeping large one-use output
-// lines in the private caches. Apple arm64 always has Advanced SIMD.
+// Use paired non-temporal hints on both reads and writes for
+// these one-pass streams. Apple arm64 always has Advanced SIMD.
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 #[inline(always)]
 unsafe fn stream_line(x: *const f64, y: *const f64, z: *const f64, d: *mut f64, scale: f64) {
@@ -477,10 +481,10 @@ unsafe fn stream_line(x: *const f64, y: *const f64, z: *const f64, d: *mut f64, 
         // Issue square roots first so independent product and add chains
         // can execute during their latency. Keep all lanes in registers.
         std::arch::asm!(
-            "ldp q0, q1, [{z}, #0]",
-            "ldp q2, q3, [{z}, #32]",
-            "ldp q4, q5, [{z}, #64]",
-            "ldp q6, q7, [{z}, #96]",
+            "ldnp q0, q1, [{z}, #0]",
+            "ldnp q2, q3, [{z}, #32]",
+            "ldnp q4, q5, [{z}, #64]",
+            "ldnp q6, q7, [{z}, #96]",
             "fsqrt v0.2d, v0.2d",
             "fsqrt v1.2d, v1.2d",
             "fsqrt v2.2d, v2.2d",
@@ -489,10 +493,10 @@ unsafe fn stream_line(x: *const f64, y: *const f64, z: *const f64, d: *mut f64, 
             "fsqrt v5.2d, v5.2d",
             "fsqrt v6.2d, v6.2d",
             "fsqrt v7.2d, v7.2d",
-            "ldp q8, q9, [{x}, #0]",
-            "ldp q10, q11, [{x}, #32]",
-            "ldp q12, q13, [{x}, #64]",
-            "ldp q14, q15, [{x}, #96]",
+            "ldnp q8, q9, [{x}, #0]",
+            "ldnp q10, q11, [{x}, #32]",
+            "ldnp q12, q13, [{x}, #64]",
+            "ldnp q14, q15, [{x}, #96]",
             "fmul v8.2d, v8.2d, v24.2d",
             "fmul v9.2d, v9.2d, v24.2d",
             "fmul v10.2d, v10.2d, v24.2d",
@@ -501,10 +505,10 @@ unsafe fn stream_line(x: *const f64, y: *const f64, z: *const f64, d: *mut f64, 
             "fmul v13.2d, v13.2d, v24.2d",
             "fmul v14.2d, v14.2d, v24.2d",
             "fmul v15.2d, v15.2d, v24.2d",
-            "ldp q16, q17, [{y}, #0]",
-            "ldp q18, q19, [{y}, #32]",
-            "ldp q20, q21, [{y}, #64]",
-            "ldp q22, q23, [{y}, #96]",
+            "ldnp q16, q17, [{y}, #0]",
+            "ldnp q18, q19, [{y}, #32]",
+            "ldnp q20, q21, [{y}, #64]",
+            "ldnp q22, q23, [{y}, #96]",
             "fadd v8.2d,v8.2d,v16.2d",
             "fadd v9.2d,v9.2d,v17.2d",
             "fadd v10.2d,v10.2d,v18.2d",
