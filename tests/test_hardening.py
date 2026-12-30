@@ -79,3 +79,13 @@ def test_masked_operand_is_rejected_in_binary_expression():
     with pytest.raises(ValueError, match="masked"):
         vt.array([1., 2.]) + np.ma.array([100., 2.], mask=[True, False])
     np.testing.assert_array_equal(vt.array(np.ma.array([1., 2.], mask=False)).eval(), [1., 2.])
+
+
+@pytest.mark.parametrize("stride", [1, 3, -1])
+def test_plain_array_fast_path_preserves_copy_contract(stride):
+    data = np.arange(25.)[::stride]
+    borrowed = vt.array(data)
+    copied = vt.array(data, copy=True)
+    assert np.shares_memory(borrowed.to_numpy(), data)
+    assert not np.shares_memory(copied.to_numpy(), data)
+    np.testing.assert_array_equal(borrowed.eval(), copied.eval())

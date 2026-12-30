@@ -98,8 +98,13 @@ def array(x, *, high_precision=None, copy=None):
         high_precision = True
     if copy is False:
         return from_numpy(x, high_precision=high_precision)
-    _reject_masked(x)
-    data = np.require(x, dtype=np.float64, requirements=["A", "E"])
+    # Plain, aligned float64 ndarrays already meet the coercion contract.
+    # Subclasses (notably MaskedArray) must pass validation before conversion.
+    if type(x) is np.ndarray and x.dtype == np.float64 and x.flags.aligned:
+        data = x
+    else:
+        _reject_masked(x)
+        data = np.require(x, dtype=np.float64, requirements=["A", "E"])
     return from_numpy(data.copy() if copy is True else data, high_precision=high_precision)
 
 
