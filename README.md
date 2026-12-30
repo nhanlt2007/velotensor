@@ -38,13 +38,27 @@ external API groups separately as positive controls.
 
 ## Latest safety audit
 
-The [hardening run](benchmarks/safety-loaded.json) passed **4/6** reference
-gates and **5/6** matrix gates under load. Reference ingestion reached
-1.52× Polars and fused math reached 5.48× NumPy. The matrix missed ingestion.
-The one-minute host load rose from 5.62 to 10.20 during the reference suite
-and exceeded 50 during the extended run on 15 logical CPUs. These results
-do not establish a cause. The previous passing baseline below remains
-historical. Revalidate all six gates on an idle host before release.
+The [confirmation run](benchmarks/trials.json) on Apple M5 Pro passed all
+six VIP checks in both suites and nine of ten extended checks. The 20M
+fused expression reached 5.55× NumPy in the reference suite and 5.63× in
+the matrix. The 5.8× stretch goal remains open.
+
+| Six-thread run | Reference VIP | Matrix VIP | Fused speedup vs NumPy, reference / matrix |
+|---|---:|---:|---:|
+| [Busy host](benchmarks/safety-loaded.json) | 4/6 | 5/6 | 5.48× / 7.74× |
+| [First recheck](benchmarks/safety-six.json) | 5/6 | 6/6 | 5.40× / 5.86× |
+| [Confirmation](benchmarks/trials.json) | 6/6 | 6/6 | 5.55× / 5.63× |
+
+All three runs used the same native extension digest. On the busy host,
+ingestion missed the relative target in both suites. The first recheck
+missed the fused speedup in the reference suite. The confirmation repeated
+all cases after a one-minute pause. Results describe this host and build.
+Latency and speedup vary independently as the comparison engine also varies.
+
+The [safety checks](RELEASING.md#safety-checks) cover compressed roundtrips,
+filtered snapshots, nullable joins, shared expression nodes, Rust thread
+and address sanitizers, and Python array lifetimes. A passing run cannot
+rule out races in external writers or leaks in longer deployments.
 
 ## What the timings include
 
@@ -53,20 +67,20 @@ VeloTensor medians for 10 million rows. Rayon used **6 threads** for compute and
 
 | Measurement | p50 (ms) | Timed work |
 |---|---:|---|
-| Cached Sum | 0.000174 | O(1) metadata lookup on a clean integer column |
-| Uncached Sum | 2.957271 | Full scan of compressed values with i128 accumulation |
-| I/O end-to-end | 4.215896 | Open files, read via vt.file_batches and build compressed columns |
-| Compute-only | 2.859833 | Build compressed columns from preloaded arrays, excluding file reads |
+| Cached Sum | 0.000188 | O(1) metadata lookup on a clean integer column |
+| Uncached Sum | 3.346854 | Full scan of compressed values with i128 accumulation |
+| I/O end-to-end | 4.079146 | Open files, read via vt.file_batches and build compressed columns |
+| Compute-only | 2.895688 | Build compressed columns from preloaded arrays, excluding file reads |
 
 Each row is timed independently. Cached lookup measures metadata access. Use the uncached row for scan comparisons.
 
-Source revisions for the reference suite and compute matrix were `06619f5de745` and `06619f5de745` respectively. See the raw JSON for extension digests and compiler versions.
+Source revisions for the reference suite and compute matrix were `1fb66e035312` and `1fb66e035312` respectively. See the raw JSON for extension digests and compiler versions.
 
 ## Reference suite
 
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 6
 
-Host load average (one minute) at start and finish was 3.91 and 4.10 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
+Host load average (one minute) at start and finish was 3.00 and 2.79 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
 
 6,400 timed trials, 100 per case. Tables show median wall time for 10,000,000 rows or 20,000,000 elements for fused math. All file comparisons use the same parallel `vt.file_batches` iterator. Build includes file opening, reads and frame construction. The gates also check VeloTensor’s direct file reader without a hint. Both paths must pass.
 
@@ -74,37 +88,37 @@ An additional 600 trials cover sequential `np.fromfile` and direct reads. Direct
 
 | Build control | Median ms | Peak RSS MB |
 |---|---:|---:|
-| Sequential pandas | 16.153917 | 345.21 |
-| Sequential Polars | 16.388188 | 312.43 |
-| Sequential VeloTensor | 15.194395 | 76.19 |
-| Sequential VeloTensor with hint | 15.551229 | 84.84 |
-| Direct from_files | 4.165229 | 75.38 |
-| Direct from_files with hint | 4.187833 | 75.40 |
+| Sequential pandas | 16.040021 | 344.69 |
+| Sequential Polars | 16.806792 | 312.26 |
+| Sequential VeloTensor | 15.735313 | 78.48 |
+| Sequential VeloTensor with hint | 15.587521 | 76.37 |
+| Direct from_files | 4.151480 | 75.25 |
+| Direct from_files with hint | 4.139520 | 77.68 |
 
 | Acceptance check | Measured | Required | Status |
 |---|---|---|---|
-| Batch build | iterator 4.0679 ms · native 4.1652 ms · slower path 1.82× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
-| NumPy float64 view | 0.000709 ms · shared storage | ≤1.5 ms | ✅ Pass |
-| Build peak RSS | 75.48 MB · 79.84% / 77.93% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
-| Scaled expression | 2.4708 ms · 5.64× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
-| Filter + group sum | 2.6973 ms · 3.57× Polars | ≤18 ms and faster than Polars | ✅ Pass |
-| Slowest metadata lookup | 0.000188 ms | ≤0.001 ms | ✅ Pass |
+| Batch build | iterator 4.1557 ms · native 4.1515 ms · slower path 1.85× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
+| NumPy float64 view | 0.000729 ms · shared storage | ≤1.5 ms | ✅ Pass |
+| Build peak RSS | 76.51 MB · 79.48% / 77.53% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
+| Scaled expression | 2.5215 ms · 5.55× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
+| Filter + group sum | 2.6638 ms · 3.65× Polars | ≤18 ms and faster than Polars | ✅ Pass |
+| Slowest metadata lookup | 0.000190 ms | ≤0.001 ms | ✅ Pass |
 
 RSS savings compare against pandas and Polars, in that order. The NumPy view check borrows an existing vector. Building a compressed frame is separate.
 
 | Workload | NumPy ms | pandas ms | Polars ms | VeloTensor ms | VT peak MB |
 |---|---:|---:|---:|---:|---:|
-| Scaled expression | 13.945937 | — | — | 2.470813 | 679.59 |
-| Combined expression | 30.564729 | — | — | 6.759208 | 679.79 |
-| NumPy view | 0.000010 | — | — | 0.000709 | 117.46 |
-| Resident frame | — | 0.019750 | 0.010125 | 2.862417 | 312.93 |
-| File batches | — | 7.920438 | 7.584313 | 4.067875 | 75.48 |
-| File build + sum | — | 9.186895 | 8.843542 | 4.250876 | 76.55 |
-| Filter + group sum | — | 19.431230 | 9.632187 | 2.697334 | 80.61 |
-| Sum | — | 0.892292 | 0.875125 | 0.000181 | 73.96 |
-| Mean | — | 3.468542 | 0.919687 | 0.000176 | 74.01 |
-| Minimum | — | 0.992812 | 1.188104 | 0.000183 | 74.22 |
-| Maximum | — | 0.985458 | 1.187270 | 0.000188 | 74.53 |
+| Scaled expression | 14.006396 | — | — | 2.521500 | 679.66 |
+| Combined expression | 29.174250 | — | — | 6.810270 | 679.71 |
+| NumPy view | 0.000010 | — | — | 0.000729 | 117.47 |
+| Resident frame | — | 0.020500 | 0.010666 | 2.740771 | 319.37 |
+| File batches | — | 7.175771 | 7.700500 | 4.155729 | 76.51 |
+| File build + sum | — | 8.969250 | 8.799146 | 4.174083 | 75.45 |
+| Filter + group sum | — | 19.005501 | 9.733167 | 2.663771 | 80.12 |
+| Sum | — | 0.883625 | 0.857834 | 0.000174 | 73.91 |
+| Mean | — | 3.459001 | 0.898562 | 0.000173 | 73.63 |
+| Minimum | — | 0.936646 | 1.167042 | 0.000180 | 73.89 |
+| Maximum | — | 0.939979 | 1.179396 | 0.000190 | 73.91 |
 
 Input columns store totals and extrema during compression. The individual reductions measure metadata access. Build + sum includes ingestion and the first lookup. The parallel iterator yields NumPy views to pandas and Polars. VeloTensor compresses the same column buffers directly inside reader workers.
 

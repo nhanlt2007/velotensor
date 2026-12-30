@@ -6,20 +6,20 @@ VeloTensor medians for 10 million rows. Rayon used **6 threads** for compute and
 
 | Measurement | p50 (ms) | Timed work |
 |---|---:|---|
-| Cached Sum | 0.000174 | O(1) metadata lookup on a clean integer column |
-| Uncached Sum | 2.957271 | Full scan of compressed values with i128 accumulation |
-| I/O end-to-end | 4.215896 | Open files, read via vt.file_batches and build compressed columns |
-| Compute-only | 2.859833 | Build compressed columns from preloaded arrays, excluding file reads |
+| Cached Sum | 0.000188 | O(1) metadata lookup on a clean integer column |
+| Uncached Sum | 3.346854 | Full scan of compressed values with i128 accumulation |
+| I/O end-to-end | 4.079146 | Open files, read via vt.file_batches and build compressed columns |
+| Compute-only | 2.895688 | Build compressed columns from preloaded arrays, excluding file reads |
 
 Each row is timed independently. Cached lookup measures metadata access. Use the uncached row for scan comparisons.
 
-Source revisions for the reference suite and compute matrix were `06619f5de745` and `06619f5de745` respectively. See the raw JSON for extension digests and compiler versions.
+Source revisions for the reference suite and compute matrix were `1fb66e035312` and `1fb66e035312` respectively. See the raw JSON for extension digests and compiler versions.
 
 ## Reference suite
 
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 6
 
-Host load average (one minute) at start and finish was 3.91 and 4.10 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
+Host load average (one minute) at start and finish was 3.00 and 2.79 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
 
 6,400 timed trials, 100 per case. Tables show median wall time for 10,000,000 rows or 20,000,000 elements for fused math. All file comparisons use the same parallel `vt.file_batches` iterator. Build includes file opening, reads and frame construction. The gates also check VeloTensor’s direct file reader without a hint. Both paths must pass.
 
@@ -27,21 +27,21 @@ An additional 600 trials cover sequential `np.fromfile` and direct reads. Direct
 
 | Build control | Median ms | Peak RSS MB |
 |---|---:|---:|
-| Sequential pandas | 16.153917 | 345.21 |
-| Sequential Polars | 16.388188 | 312.43 |
-| Sequential VeloTensor | 15.194395 | 76.19 |
-| Sequential VeloTensor with hint | 15.551229 | 84.84 |
-| Direct from_files | 4.165229 | 75.38 |
-| Direct from_files with hint | 4.187833 | 75.40 |
+| Sequential pandas | 16.040021 | 344.69 |
+| Sequential Polars | 16.806792 | 312.26 |
+| Sequential VeloTensor | 15.735313 | 78.48 |
+| Sequential VeloTensor with hint | 15.587521 | 76.37 |
+| Direct from_files | 4.151480 | 75.25 |
+| Direct from_files with hint | 4.139520 | 77.68 |
 
 | Acceptance check | Measured | Required | Status |
 |---|---|---|---|
-| Batch build | iterator 4.0679 ms · native 4.1652 ms · slower path 1.82× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
-| NumPy float64 view | 0.000709 ms · shared storage | ≤1.5 ms | ✅ Pass |
-| Build peak RSS | 75.48 MB · 79.84% / 77.93% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
-| Scaled expression | 2.4708 ms · 5.64× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
-| Filter + group sum | 2.6973 ms · 3.57× Polars | ≤18 ms and faster than Polars | ✅ Pass |
-| Slowest metadata lookup | 0.000188 ms | ≤0.001 ms | ✅ Pass |
+| Batch build | iterator 4.1557 ms · native 4.1515 ms · slower path 1.85× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
+| NumPy float64 view | 0.000729 ms · shared storage | ≤1.5 ms | ✅ Pass |
+| Build peak RSS | 76.51 MB · 79.48% / 77.53% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
+| Scaled expression | 2.5215 ms · 5.55× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
+| Filter + group sum | 2.6638 ms · 3.65× Polars | ≤18 ms and faster than Polars | ✅ Pass |
+| Slowest metadata lookup | 0.000190 ms | ≤0.001 ms | ✅ Pass |
 
 RSS savings compare against pandas and Polars, in that order. The NumPy view check borrows an existing vector. Building a compressed frame is separate.
 
@@ -51,85 +51,85 @@ RSS savings compare against pandas and Polars, in that order. The NumPy view che
 
 | Task | Engine | p50 ms | p95 ms | Peak RSS MB | Reference / VT | RSS saved by VT |
 |---|---|---:|---:|---:|---:|---:|
-| scaled | numpy | 13.945937 | 14.494920 | 838.16 | 5.644× | 18.92% |
-| scaled | velotensor | 2.470813 | 2.645969 | 679.59 | — | — |
-| combined | numpy | 30.564729 | 31.330713 | 997.90 | 4.522× | 31.88% |
-| combined | velotensor | 6.759208 | 7.062245 | 679.79 | — | — |
+| scaled | numpy | 14.006396 | 16.522774 | 837.84 | 5.555× | 18.88% |
+| scaled | velotensor | 2.521500 | 2.760325 | 679.66 | — | — |
+| combined | numpy | 29.174250 | 30.408225 | 997.82 | 4.284× | 31.88% |
+| combined | velotensor | 6.810270 | 7.141301 | 679.71 | — | — |
 
 ## NumPy view
 
 | Task | Engine | p50 ms | p95 ms | Peak RSS MB | Reference / VT | RSS saved by VT |
 |---|---|---:|---:|---:|---:|---:|
-| zero_copy | numpy | 0.000010 | 0.000010 | 115.69 | 0.014× | -1.53% |
-| zero_copy | velotensor | 0.000709 | 0.000730 | 117.46 | — | — |
+| zero_copy | numpy | 0.000010 | 0.000013 | 115.69 | 0.014× | -1.54% |
+| zero_copy | velotensor | 0.000729 | 0.000761 | 117.47 | — | — |
 
 ## Resident NumPy inputs
 
 | Task | Engine | p50 ms | p95 ms | Peak RSS MB | Reference / VT | RSS saved by VT |
 |---|---|---:|---:|---:|---:|---:|
-| build | pandas | 0.019750 | 0.027932 | 342.90 | 0.007× | 8.74% |
-| build | polars | 0.010125 | 0.011254 | 311.62 | 0.004× | -0.42% |
-| build | velotensor | 2.862417 | 3.015838 | 312.93 | — | — |
-| build_sum | pandas | 1.019250 | 1.189923 | 343.39 | 0.350× | 8.91% |
-| build_sum | polars | 0.901541 | 1.030219 | 311.84 | 0.310× | -0.31% |
-| build_sum | velotensor | 2.911875 | 3.136204 | 312.80 | — | — |
-| sum | pandas | 0.938751 | 1.072977 | 344.13 | — | 8.96% |
-| sum | polars | 0.930292 | 1.054395 | 312.08 | — | -0.38% |
-| sum | velotensor | 0.000178 | 0.000198 | 313.28 | — | — |
-| filter_group | pandas | 19.564647 | 20.618711 | 499.17 | 7.494× | 35.69% |
-| filter_group | polars | 9.908417 | 11.424823 | 620.27 | 3.795× | 48.24% |
-| filter_group | velotensor | 2.610708 | 2.772114 | 321.03 | — | — |
-| group | pandas | 32.775375 | 33.324779 | 537.84 | 1.700× | 38.46% |
-| group | polars | 18.912854 | 23.496797 | 436.86 | 0.981× | 24.24% |
-| group | velotensor | 19.281542 | 20.672069 | 330.97 | — | — |
-| filter | pandas | 10.901646 | 11.313053 | 461.34 | 17.738× | 31.87% |
-| filter | polars | 2.129000 | 2.379785 | 482.54 | 3.464× | 34.86% |
-| filter | velotensor | 0.614583 | 0.667208 | 314.33 | — | — |
+| build | pandas | 0.020500 | 0.025236 | 343.05 | 0.007× | 6.90% |
+| build | polars | 0.010666 | 0.011719 | 311.61 | 0.004× | -2.49% |
+| build | velotensor | 2.740771 | 3.318494 | 319.37 | — | — |
+| build_sum | pandas | 1.113605 | 1.229797 | 343.64 | 0.428× | 8.94% |
+| build_sum | polars | 0.964708 | 1.041773 | 311.75 | 0.371× | -0.37% |
+| build_sum | velotensor | 2.600354 | 2.742776 | 312.92 | — | — |
+| sum | pandas | 0.904521 | 0.965278 | 344.05 | — | 8.94% |
+| sum | polars | 0.867042 | 0.934495 | 312.03 | — | -0.40% |
+| sum | velotensor | 0.000173 | 0.000200 | 313.29 | — | — |
+| filter_group | pandas | 19.439729 | 20.043077 | 499.29 | 7.297× | 35.61% |
+| filter_group | polars | 10.137708 | 11.233021 | 621.71 | 3.805× | 48.29% |
+| filter_group | velotensor | 2.663979 | 2.918873 | 321.50 | — | — |
+| group | pandas | 32.629688 | 34.209667 | 538.18 | 1.630× | 38.04% |
+| group | polars | 24.814125 | 26.154356 | 480.94 | 1.240× | 30.67% |
+| group | velotensor | 20.015729 | 21.759108 | 333.45 | — | — |
+| filter | pandas | 10.898104 | 11.227388 | 461.42 | 16.845× | 31.87% |
+| filter | polars | 2.198188 | 2.446117 | 511.54 | 3.398× | 38.54% |
+| filter | velotensor | 0.646979 | 0.686133 | 314.38 | — | — |
 
 ## File batches
 
 | Task | Engine | p50 ms | p95 ms | Peak RSS MB | Reference / VT | RSS saved by VT |
 |---|---|---:|---:|---:|---:|---:|
-| build | pandas | 7.920438 | 8.431996 | 374.34 | 1.947× | 79.84% |
-| build | polars | 7.584313 | 8.140433 | 341.95 | 1.864× | 77.93% |
-| build | velotensor | 4.067875 | 4.262971 | 75.48 | — | — |
-| build | vt-hint | 4.027853 | 4.229192 | 76.58 | — | — |
-| build_sum | pandas | 9.186895 | 9.590892 | 373.41 | 2.161× | 79.50% |
-| build_sum | polars | 8.843542 | 9.251875 | 347.57 | 2.080× | 77.98% |
-| build_sum | velotensor | 4.250876 | 4.571267 | 76.55 | — | — |
-| build_sum | vt-hint | 4.086271 | 4.355600 | 75.66 | — | — |
-| sum | pandas | 0.892292 | 1.019867 | 368.56 | — | 79.93% |
-| sum | polars | 0.875125 | 1.000206 | 336.33 | — | 78.01% |
-| sum | velotensor | 0.000181 | 0.000186 | 73.96 | — | — |
-| sum | vt-hint | 0.000171 | 0.000182 | 74.17 | — | — |
-| mean | pandas | 3.468542 | 3.553478 | 368.57 | — | 79.92% |
-| mean | polars | 0.919687 | 1.032454 | 336.05 | — | 77.98% |
-| mean | velotensor | 0.000176 | 0.000181 | 74.01 | — | — |
-| mean | vt-hint | 0.000180 | 0.000192 | 73.91 | — | — |
-| min | pandas | 0.992812 | 1.109923 | 368.53 | — | 79.86% |
-| min | polars | 1.188104 | 1.246665 | 335.95 | — | 77.91% |
-| min | velotensor | 0.000183 | 0.000204 | 74.22 | — | — |
-| min | vt-hint | 0.000186 | 0.000210 | 73.73 | — | — |
-| max | pandas | 0.985458 | 1.089654 | 367.74 | — | 79.73% |
-| max | polars | 1.187270 | 1.229834 | 335.58 | — | 77.79% |
-| max | velotensor | 0.000188 | 0.000213 | 74.53 | — | — |
-| max | vt-hint | 0.000190 | 0.000215 | 73.88 | — | — |
-| filter_group | pandas | 19.431230 | 19.974173 | 522.96 | 7.204× | 84.59% |
-| filter_group | polars | 9.632187 | 11.178254 | 614.94 | 3.571× | 86.89% |
-| filter_group | velotensor | 2.697334 | 2.874008 | 80.61 | — | — |
-| filter_group | vt-hint | 2.716105 | 3.073640 | 81.72 | — | — |
-| group | pandas | 32.587063 | 33.024746 | 562.40 | 1.669× | 84.12% |
-| group | polars | 18.843958 | 23.673890 | 464.47 | 0.965× | 80.77% |
-| group | velotensor | 19.529875 | 20.524407 | 89.33 | — | — |
-| group | vt-hint | 19.420355 | 20.423062 | 92.26 | — | — |
-| inner | pandas | 73.835937 | 74.961777 | 792.41 | 8.237× | 86.03% |
-| inner | polars | 14.756688 | 16.772881 | 768.38 | 1.646× | 85.59% |
-| inner | velotensor | 8.964291 | 9.414675 | 110.74 | — | — |
-| inner | vt-hint | 8.916500 | 9.298013 | 107.86 | — | — |
-| left | pandas | 41.568625 | 42.582538 | 629.41 | 8.051× | 82.46% |
-| left | polars | 36.978000 | 39.638110 | 638.39 | 7.161× | 82.71% |
-| left | velotensor | 5.163479 | 5.471158 | 110.40 | — | — |
-| left | vt-hint | 5.274229 | 5.443529 | 109.23 | — | — |
+| build | pandas | 7.175771 | 7.675704 | 372.87 | 1.727× | 79.48% |
+| build | polars | 7.700500 | 7.914002 | 340.53 | 1.853× | 77.53% |
+| build | velotensor | 4.155729 | 4.574525 | 76.51 | — | — |
+| build | vt-hint | 4.148791 | 4.523710 | 75.07 | — | — |
+| build_sum | pandas | 8.969250 | 9.233506 | 370.38 | 2.149× | 79.63% |
+| build_sum | polars | 8.799146 | 8.965192 | 340.79 | 2.108× | 77.86% |
+| build_sum | velotensor | 4.174083 | 4.613186 | 75.45 | — | — |
+| build_sum | vt-hint | 4.163187 | 4.433090 | 75.35 | — | — |
+| sum | pandas | 0.883625 | 0.946963 | 368.54 | — | 79.95% |
+| sum | polars | 0.857834 | 0.903571 | 335.48 | — | 77.97% |
+| sum | velotensor | 0.000174 | 0.000177 | 73.91 | — | — |
+| sum | vt-hint | 0.000175 | 0.000178 | 73.92 | — | — |
+| mean | pandas | 3.459001 | 3.491886 | 368.26 | — | 80.01% |
+| mean | polars | 0.898562 | 0.950448 | 335.97 | — | 78.08% |
+| mean | velotensor | 0.000173 | 0.000175 | 73.63 | — | — |
+| mean | vt-hint | 0.000172 | 0.000185 | 73.65 | — | — |
+| min | pandas | 0.936646 | 0.999381 | 368.18 | — | 79.93% |
+| min | polars | 1.167042 | 1.204958 | 335.68 | — | 77.99% |
+| min | velotensor | 0.000180 | 0.000184 | 73.89 | — | — |
+| min | vt-hint | 0.000180 | 0.000198 | 73.89 | — | — |
+| max | pandas | 0.939979 | 1.003088 | 368.25 | — | 79.93% |
+| max | polars | 1.179396 | 1.208381 | 336.04 | — | 78.01% |
+| max | velotensor | 0.000190 | 0.000203 | 73.91 | — | — |
+| max | vt-hint | 0.000189 | 0.000192 | 74.09 | — | — |
+| filter_group | pandas | 19.005501 | 19.723579 | 523.40 | 7.135× | 84.69% |
+| filter_group | polars | 9.733167 | 11.351592 | 652.18 | 3.654× | 87.72% |
+| filter_group | velotensor | 2.663771 | 2.796229 | 80.12 | — | — |
+| filter_group | vt-hint | 2.704271 | 2.866285 | 80.08 | — | — |
+| group | pandas | 32.335021 | 33.042044 | 561.84 | 1.686× | 84.21% |
+| group | polars | 18.662167 | 22.733823 | 457.11 | 0.973× | 80.59% |
+| group | velotensor | 19.175188 | 19.670256 | 88.74 | — | — |
+| group | vt-hint | 19.262937 | 19.652052 | 90.78 | — | — |
+| inner | pandas | 73.036875 | 73.548838 | 793.40 | 8.308× | 86.60% |
+| inner | polars | 15.028396 | 16.178240 | 781.35 | 1.709× | 86.39% |
+| inner | velotensor | 8.791334 | 9.116193 | 106.35 | — | — |
+| inner | vt-hint | 8.803062 | 9.083776 | 105.27 | — | — |
+| left | pandas | 41.633708 | 42.188936 | 628.97 | 8.236× | 83.30% |
+| left | polars | 36.334125 | 37.709077 | 621.79 | 7.187× | 83.11% |
+| left | velotensor | 5.055271 | 5.320860 | 105.02 | — | — |
+| left | vt-hint | 5.006813 | 5.314258 | 103.28 | — | — |
 
 ## Audit scope
 
@@ -174,26 +174,26 @@ Parallel uses `vt.file_batches` for all engines. Raw reads whole columns with `n
 
 | Case | Engine | p50 | p95 | Mean | Peak | Delta | Reference / VT |
 |---|---|---:|---:|---:|---:|---:|---:|
-| end_to_end_ms / parallel | numpy | 7.638667 | 8.065362 | 7.608225 | 308.019 | 272.155 | 1.812× |
-| end_to_end_ms / parallel | pandas | 7.790083 | 8.238152 | 7.786780 | 371.573 | 269.074 | 1.848× |
-| end_to_end_ms / parallel | polars | 7.622750 | 8.129308 | 7.645184 | 340.984 | 273.400 | 1.808× |
-| end_to_end_ms / parallel | velotensor | 4.215896 | 4.359671 | 4.184451 | 74.973 | 39.436 | — |
-| end_to_end_ms / raw | numpy | 12.319708 | 12.714479 | 12.325106 | 274.776 | 239.731 | 0.782× |
-| end_to_end_ms / raw | pandas | 12.738895 | 13.139321 | 12.707113 | 342.016 | 240.140 | 0.809× |
-| end_to_end_ms / raw | polars | 12.306500 | 12.776581 | 12.340677 | 308.281 | 241.500 | 0.781× |
-| end_to_end_ms / raw | velotensor | 15.747958 | 16.139779 | 15.702250 | 310.837 | 275.235 | — |
-| end_to_end_ms / csv | numpy | 51.393271 | 58.456456 | 52.301561 | 1320.239 | 1263.190 | 0.917× |
-| end_to_end_ms / csv | pandas | 65.140354 | 68.172929 | 65.797617 | 1104.183 | 1002.242 | 1.163× |
-| end_to_end_ms / csv | polars | 32.171146 | 36.200787 | 32.469989 | 677.708 | 610.927 | 0.574× |
-| end_to_end_ms / csv | velotensor | 56.025688 | 60.886193 | 56.608176 | 1450.017 | 1392.574 | — |
-| end_to_end_ms / parquet | numpy | 31.880208 | 34.164449 | 32.122412 | 790.004 | 733.151 | 0.918× |
-| end_to_end_ms / parquet | pandas | 30.090542 | 31.396013 | 30.320498 | 704.987 | 603.030 | 0.866× |
-| end_to_end_ms / parquet | polars | 7.972480 | 9.237688 | 7.925448 | 599.261 | 532.267 | 0.229× |
-| end_to_end_ms / parquet | velotensor | 34.740916 | 36.795410 | 34.955122 | 821.903 | 764.592 | — |
-| compute_only_ms | numpy | 0.000125 | 0.000127 | 0.000126 | 275.087 | 0.000 | 0.000× |
-| compute_only_ms | pandas | 0.019563 | 0.025420 | 0.020960 | 342.098 | 0.066 | 0.007× |
-| compute_only_ms | polars | 0.010334 | 0.013125 | 0.010848 | 308.281 | 1.442 | 0.004× |
-| compute_only_ms | velotensor | 2.859833 | 3.010837 | 2.875585 | 309.576 | 33.931 | — |
+| end_to_end_ms / parallel | numpy | 7.114604 | 7.807731 | 7.220135 | 308.593 | 272.695 | 1.744× |
+| end_to_end_ms / parallel | pandas | 7.685417 | 7.922764 | 7.702117 | 369.099 | 266.453 | 1.884× |
+| end_to_end_ms / parallel | polars | 7.600480 | 7.889927 | 7.611206 | 339.182 | 271.778 | 1.863× |
+| end_to_end_ms / parallel | velotensor | 4.079146 | 4.429471 | 4.108480 | 76.382 | 40.780 | — |
+| end_to_end_ms / raw | numpy | 12.427375 | 12.941021 | 12.481488 | 274.776 | 239.731 | 0.801× |
+| end_to_end_ms / raw | pandas | 12.578458 | 13.066733 | 12.669312 | 342.032 | 240.124 | 0.811× |
+| end_to_end_ms / raw | polars | 12.480563 | 12.991167 | 12.560207 | 308.216 | 241.484 | 0.805× |
+| end_to_end_ms / raw | velotensor | 15.507313 | 16.036399 | 15.570418 | 310.854 | 275.268 | — |
+| end_to_end_ms / csv | numpy | 51.371209 | 56.193830 | 51.933418 | 1400.029 | 1343.275 | 0.922× |
+| end_to_end_ms / csv | pandas | 66.273958 | 69.763343 | 66.623753 | 1174.667 | 1072.644 | 1.189× |
+| end_to_end_ms / csv | polars | 32.705208 | 36.349759 | 32.759134 | 669.598 | 602.882 | 0.587× |
+| end_to_end_ms / csv | velotensor | 55.745875 | 61.148458 | 56.276332 | 1349.222 | 1291.813 | — |
+| end_to_end_ms / parquet | numpy | 30.359730 | 33.414777 | 30.937928 | 829.833 | 772.833 | 0.889× |
+| end_to_end_ms / parquet | pandas | 29.693751 | 30.871613 | 29.852362 | 753.238 | 651.231 | 0.870× |
+| end_to_end_ms / parquet | polars | 8.204438 | 10.664807 | 8.624608 | 609.124 | 542.458 | 0.240× |
+| end_to_end_ms / parquet | velotensor | 34.141188 | 36.190210 | 34.288406 | 819.446 | 762.102 | — |
+| compute_only_ms | numpy | 0.000125 | 0.000166 | 0.000123 | 275.169 | 0.000 | 0.000× |
+| compute_only_ms | pandas | 0.019520 | 0.024548 | 0.020691 | 342.000 | 0.033 | 0.007× |
+| compute_only_ms | polars | 0.010208 | 0.011102 | 0.010493 | 308.298 | 1.442 | 0.004× |
+| compute_only_ms | velotensor | 2.895688 | 3.028676 | 2.907260 | 309.821 | 33.817 | — |
 
 ### Compute matrix
 
@@ -203,25 +203,25 @@ Integer full scans decode compressed values into exact i128 accumulators. The fl
 
 | Case | Engine | p50 | p95 | Mean | Peak | Delta | Reference / VT |
 |---|---|---:|---:|---:|---:|---:|---:|
-| scaled | numpy | 14.024272 | 14.399407 | 14.071416 | 838.091 | 319.848 | 5.657× |
-| scaled | velotensor | 2.479291 | 2.700546 | 2.504117 | 679.707 | 161.628 | — |
-| zero_copy | numpy | 0.000010 | 0.000010 | 0.000010 | 115.671 | 0.000 | 0.013× |
-| zero_copy | velotensor | 0.000720 | 0.000746 | 0.000724 | 117.391 | 1.147 | — |
-| float_sum | numpy | 1.148333 | 1.214450 | 1.158947 | 115.081 | 0.000 | 0.896× |
-| float_sum | velotensor | 1.281437 | 1.400157 | 1.291973 | 117.539 | 0.360 | — |
-| direct | velotensor | 4.225041 | 4.672431 | 4.269402 | 76.808 | 40.501 | — |
-| filter_group | pandas | 19.214250 | 20.154571 | 19.328374 | 523.715 | 155.189 | 7.187× |
-| filter_group | polars | 9.601271 | 11.017412 | 9.848872 | 640.385 | 304.644 | 3.591× |
-| filter_group | velotensor | 2.673521 | 2.865556 | 2.691872 | 80.708 | 7.143 | — |
-| uncached | pandas | 0.898188 | 1.028730 | 0.912497 | 367.854 | 0.000 | 0.304× |
-| uncached | polars | 0.851875 | 0.988396 | 0.867658 | 335.561 | 0.000 | 0.288× |
-| uncached | velotensor | 2.957271 | 3.161531 | 2.971272 | 73.761 | 0.000 | — |
-| sum | velotensor | 0.000174 | 0.000181 | 0.000176 | 74.220 | 0.000 | — |
-| mean | velotensor | 0.000176 | 0.000180 | 0.000177 | 74.351 | 0.000 | — |
-| min | velotensor | 0.000233 | 0.000360 | 0.000280 | 74.023 | 0.000 | — |
-| max | velotensor | 0.000191 | 0.000215 | 0.000194 | 73.941 | 0.000 | — |
+| scaled | numpy | 13.720354 | 14.101232 | 13.790962 | 837.829 | 319.848 | 5.632× |
+| scaled | velotensor | 2.436271 | 2.547559 | 2.449058 | 679.576 | 161.579 | — |
+| zero_copy | numpy | 0.000010 | 0.000010 | 0.000010 | 115.720 | 0.000 | 0.014× |
+| zero_copy | velotensor | 0.000700 | 0.000734 | 0.000704 | 117.457 | 1.196 | — |
+| float_sum | numpy | 1.188312 | 1.213783 | 1.174421 | 115.065 | 0.000 | 0.857× |
+| float_sum | velotensor | 1.385959 | 1.536937 | 1.398259 | 117.342 | 0.311 | — |
+| direct | velotensor | 4.035291 | 4.282098 | 4.055830 | 75.678 | 39.420 | — |
+| filter_group | pandas | 19.058896 | 19.646127 | 19.135512 | 523.043 | 155.173 | 6.414× |
+| filter_group | polars | 10.460812 | 11.409800 | 10.340788 | 629.490 | 294.191 | 3.521× |
+| filter_group | velotensor | 2.971312 | 3.336200 | 3.014380 | 82.608 | 8.651 | — |
+| uncached | pandas | 0.942666 | 1.029173 | 0.952926 | 368.312 | 0.000 | 0.282× |
+| uncached | polars | 0.899250 | 0.973811 | 0.907033 | 335.430 | 0.000 | 0.269× |
+| uncached | velotensor | 3.346854 | 3.624758 | 3.335599 | 74.269 | 0.000 | — |
+| sum | velotensor | 0.000188 | 0.000218 | 0.000193 | 73.581 | 0.000 | — |
+| mean | velotensor | 0.000191 | 0.000197 | 0.000193 | 73.990 | 0.000 | — |
+| min | velotensor | 0.000191 | 0.000203 | 0.000194 | 73.646 | 0.000 | — |
+| max | velotensor | 0.000192 | 0.000214 | 0.000198 | 73.974 | 0.000 | — |
 
-Fused Math on 20M float64 elements reached 5.656564× NumPy. The 5.8× cutoff is 2.417977845 ms. The signed gap (VT minus cutoff) is +61.313655 µs. Maximum absolute error was 0. The separate warm allocation check detected 0 bytes of full-size Rust allocations with recycled output storage.
+Fused Math on 20M float64 elements reached 5.631703× NumPy. The 5.8× cutoff is 2.365578276 ms. The signed gap (VT minus cutoff) is +70.692724 µs. Maximum absolute error was 0. The separate warm allocation check detected 0 bytes of full-size Rust allocations with recycled output storage.
 
 - Batch <=12 ms and >=1.6x Polars — pass
 - Zero copy <=1.5 ms — pass
