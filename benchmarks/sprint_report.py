@@ -111,7 +111,7 @@ def measurement_scope(data):
     prior = data["historical_rayon_threads"]["c3be140"]["matrix"]
     lines = [f"VeloTensor medians for 10 million rows. Rayon used **{threads} threads** "
              f"for compute and **{io_threads} threads** for I/O. The audit at `c3be140` "
-             f"used **{prior} threads**. The earlier reference suite below has its own settings.",
+             f"used **{prior} threads**. The reference suite below records its own settings.",
              "", "| Measurement | p50 (ms) | Timed work |",
              "|---|---:|---|"]
     for name, (suite, case, description) in data["measurement_scope"].items():

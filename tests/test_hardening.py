@@ -59,3 +59,23 @@ def test_variance_rescales_squares_and_preserves_special_values():
     assert np.isnan(vt.mean([np.inf, -np.inf]))
     assert np.isnan(vt.sum([1e308, np.nan]))
     assert vt.mean([1e308, np.inf]) == math.inf
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_randomized_endian_batch_roundtrip(seed):
+    rng = np.random.default_rng(seed)
+    size = [63, 257, 1023, 65535, 65537][seed]
+    values = rng.integers(0, 2**63, size=size, dtype=np.uint64)
+    for byte_order in ("<", ">"):
+        data = values.astype(byte_order + "u8")
+        frame = vt.DataFrame.from_batches(
+            ({"x": data[i:i+257]} for i in range(0, size, 257)))
+        col = frame["x"]
+        np.testing.assert_array_equal(col.to_numpy(), values.astype(np.int64))
+        assert col.sum(cached=True) == col.recompute_exact() == sum(map(int, values))
+
+
+def test_masked_operand_is_rejected_in_binary_expression():
+    with pytest.raises(ValueError, match="masked"):
+        vt.array([1., 2.]) + np.ma.array([100., 2.], mask=[True, False])
+    np.testing.assert_array_equal(vt.array(np.ma.array([1., 2.], mask=False)).eval(), [1., 2.])

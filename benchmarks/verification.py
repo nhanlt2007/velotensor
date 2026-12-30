@@ -86,6 +86,7 @@ def verify_row(row, engines, name):
         for key, value in calculated.items():
             # NumPy reductions can differ by a few ulps between platforms.
             require(math.isclose(value, rec[key], rel_tol=1e-12, abs_tol=1e-15), label)
+        require(rec["p50_ms"] == calculated["p50_ms"], label)
         ratio = calculated["p50_ms"] / baseline if len(row) > 1 else None
         require(rec["speedup_x"] == ratio, label)
         if name == "scaled":

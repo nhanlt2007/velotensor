@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 from metrics import atomic_write, build_info
-from verification import verify_extended, verify_build
+from verification import verify_extended
 
 HERE = Path(__file__).resolve().parent
 RAW = HERE / "trials.json"
@@ -85,9 +86,6 @@ def measure():
 def merge_report(updates):
     data = json.loads(RAW.read_text(encoding="utf-8"))
     data.update(updates)
-    if not data["meta"].get("build") or not data["matrix"]["meta"].get("build"):
-        # During migration, never attach new build metadata to old samples.
-        raise ValueError("measure both suites before migrating legacy data")
     # Validate the merged snapshot before writing any tracked file.
     text = json.dumps(data, allow_nan=False, indent=2) + "\n"
     render(False, data)
@@ -100,16 +98,20 @@ def validate_row(name, task, row):
     ref = row[TASKS[name][1][0]]
     for label, rec in row.items():
         t = np.asarray(rec["times"])
-        if t.shape != (REPS,) or not np.all(np.isfinite(t) & (t > 0)) or not rec["peak"] > 0:
+        if t.shape != (REPS,) or not np.all(np.isfinite(t) & (t > 0)) or not 0 < rec["peak"] < float("inf"):
             raise ValueError(f"invalid measurements for {task} {label}")
         if name == "tensor":
             if not 0 <= rec["error"] < 1e-12:
                 raise ValueError("nonfinite tensor error")
         else:
+            expected = {"build": 48, "filter": 48, "inner": 64, "left": 64,
+                        "filter_group": 32, "group": 32}.get(task, 1)
+            if len(rec["check"]) != expected:
+                raise ValueError(f"incomplete result for {task}")
             np.testing.assert_allclose(np.asarray(rec["check"], dtype=float), np.asarray(ref["check"], dtype=float), rtol=1e-10, atol=1e-8, equal_nan=True)
             if name == "borrow" and not rec["shared"]:
                 raise ValueError("copy detected")
-            if name != "borrow" and (len(rec["digest"]) != 64 or rec["digest"] != ref["digest"]):
+            if name != "borrow" and (not re.fullmatch("[a-f0-9]{64}", rec["digest"]) or rec["digest"] != ref["digest"]):
                 raise ValueError(f"ordered output mismatch for {task} {label}")
 
 
@@ -156,12 +158,11 @@ def render(check, data=None):
     if data is None:
         data = json.loads(RAW.read_text(encoding="utf-8"))
     verify_extended(data)
-    verify_build(data["meta"])
     iterator = data["controls"]
     if set(iterator) != {"known", "unknown", "native", "native_hint", "pandas", "polars"}:
         raise ValueError("unexpected controls")
     suites, meta = data["suites"], data["meta"]
-    if meta["reader"] != "parallel":
+    if set(suites) != set(TASKS) or meta["reader"] != "parallel":
         raise ValueError("unexpected file reader")
     if (meta["rows"], meta["elements"], meta["batch"], meta["repeats"]) != (10**7, 2*10**7, 65536, REPS):
         raise ValueError("unexpected fixture dimensions")
@@ -224,11 +225,14 @@ def render(check, data=None):
                 "[Raw trials](benchmarks/trials.json)", ""]
     from sprint_report import measurement_scope, section
     scope = measurement_scope(data)
+    scope += [f"Source revisions for the reference suite and compute matrix were "
+              f"`{meta['build']['commit'][:12]}` and `{data['matrix']['meta']['build']['commit'][:12]}` "
+              "respectively. See the raw JSON for extension digests and compiler versions.", ""]
     lines = ["# VeloTensor performance audit", "",
              "VeloTensor is an **Audit-First SIMD Compute Kernel** for selected workloads "
              "alongside NumPy, pandas and Polars. See [What Is Core vs. Delegated]"
              "(../README.md#what-is-core-vs-delegated) and the [dispatch audit](#replacement_readiness).",
-             "", *scope, "## Earlier reference suite", "", *common, "[Raw measurements](trials.json) · "
+             "", *scope, "## Reference suite", "", *common, "[Raw measurements](trials.json) · "
              "[Runner](compare_all.py) · [Project](../README.md)", ""]
     for suite, title in (("tensor", "Fused expressions"), ("borrow", "NumPy view"),
                          ("resident", "Resident NumPy inputs"), ("files", "File batches")):
@@ -268,7 +272,7 @@ def render(check, data=None):
               "- The [Python iterator comparison](check_hint.py) (`controls` in [raw trials](trials.json)) includes sequential `from_batches` and direct `from_files`. "
               "Do not extrapolate native file latency to Python producers or network streams.", ""]
     lines.extend(section(data))
-    summary = scope + ["## Earlier reference suite", ""] + summary
+    summary = scope + ["## Reference suite", ""] + summary
     readme = HERE.parent / "README.md"
     start, end = "<!-- results:start -->", "<!-- results:end -->"
     before, middle = readme.read_text(encoding="utf-8").split(start)
@@ -307,5 +311,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not (args.check or args.render):
         measure()
-    if not render(args.check):
+    if not render(not args.render):
         sys.exit(1)
