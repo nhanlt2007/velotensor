@@ -36,6 +36,16 @@ external API groups separately as positive controls.
 | SHIM_MUTABLE | 2 | `set_item`, `append` replace snapshots through Rust edits |
 | DELEGATED_FALLBACK | 7 | Under `vt.compat` — `ufunc`, `numpy.*`, `linalg.*`, `fft.*`, `random.*`, `pandas`, `polars` |
 
+## Latest safety audit
+
+The [hardening run](benchmarks/safety-loaded.json) passed **4/6** reference
+gates and **5/6** matrix gates under load. Reference ingestion reached
+1.52× Polars and fused math reached 5.48× NumPy. The matrix missed ingestion.
+The one-minute host load rose from 5.62 to 10.20 during the reference suite
+and exceeded 50 during the extended run on 15 logical CPUs. These results
+do not establish a cause. The previous passing baseline below remains
+historical. Revalidate all six gates on an idle host before release.
+
 ## What the timings include
 
 <!-- results:start -->
@@ -154,7 +164,7 @@ output storage. The streaming kernel targets Apple Silicon on macOS.
 ### Reproducibility limits
 
 The [candidate measurements](benchmarks/rc-scaled.json) include every
-100-trial Fused Math run in this release audit. Two of seven runs met 5.5×.
+100-trial Fused Math run in the previous candidate audit. Two of seven runs met 5.5×.
 The native six-thread reference measured 5.644272×. The six-thread matrix
 measured 5.492471×, then 5.656564× after 75 seconds of idle time. The
 confirmation reused the same staged I/O data and repeated all compute cases.
