@@ -164,3 +164,20 @@ def test_large_streaming_affine_special_values():
             np.testing.assert_array_equal(actual, ref)
             np.testing.assert_array_equal(np.signbit(actual[ref == 0]), np.signbit(ref[ref == 0]))
             del actual
+
+
+@pytest.mark.parametrize("extra", [255, 256, 257, 16383, 16384, 16385])
+def test_streaming_group_and_lookahead_edges(extra):
+    n = 2**20 + extra
+    # Distinct offsets prevent assuming identical alignment of the three streams.
+    x = np.arange(n + 1, dtype=np.float64)[1:]
+    y = np.arange(n + 3, dtype=np.float64)[3:]
+    z = np.arange(n + 7, dtype=np.float64)[7:]
+    expr = (vt.array(x) * -1.25 + y) / vt.sqrt(z)
+    first = expr.eval()
+    expected = (x * -1.25 + y) / np.sqrt(z)
+    z[::1024] *= 2
+    y[-257:] += 1
+    second = expr.eval()
+    np.testing.assert_array_equal(first, expected)
+    np.testing.assert_array_equal(second, (x * -1.25 + y) / np.sqrt(z))
