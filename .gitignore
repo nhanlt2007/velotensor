@@ -17,3 +17,5 @@ __pycache__/
 
 /benchmarks/io-run.json
 /benchmarks/machine-io.json
+
+/.hypothesis/

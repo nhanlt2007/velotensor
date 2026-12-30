@@ -10,8 +10,8 @@ name = "_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-numpy = "0.27"
-pyo3 = "0.27"
+numpy = "0.29"
+pyo3 = "0.29"
 rayon = "1.11"
 thiserror = "2"
 wide = "1"

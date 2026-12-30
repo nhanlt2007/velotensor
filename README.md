@@ -217,7 +217,7 @@ The optional allocation audit feature is required for fresh measurements.
 Use native CPU flags only for a local build.
 
 ```sh
-python -m pip install maturin numpy pytest pandas polars torch pyarrow psutil
+python -m pip install maturin numpy pytest hypothesis pandas polars torch pyarrow psutil
 export RUSTFLAGS="-C target-cpu=native"
 export RAYON_NUM_THREADS=6
 maturin develop --release --features allocation-audit
@@ -266,3 +266,10 @@ Use `vt.from_torch` for compatible CPU tensors without gradients and
 Use `to_numpy()`, `to_torch()` or `to_arrow()` on a borrowed tensor to
 share the underlying data. Exporting a lazy expression first evaluates it.
 Do not concurrently write to shared inputs or resize their backing storage.
+
+## Release and safety
+
+See the [release checklist](RELEASING.md), [security policy](SECURITY.md)
+and [changelog](CHANGELOG.md). The [wheel workflow](.github/workflows/wheels.yml)
+builds candidates for CPython 3.10–3.14. It tests each artifact before
+attestation. No release is published automatically.

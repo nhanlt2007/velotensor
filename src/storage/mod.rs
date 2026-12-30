@@ -180,7 +180,7 @@ impl Builder {
     }
 }
 
-#[pyclass(frozen, module = "velotensor._core")]
+#[pyclass(frozen, from_py_object, module = "velotensor._core")]
 #[derive(Clone)]
 pub struct Column(Arc<Packed>);
 
@@ -449,7 +449,10 @@ pub fn extend_batch<'py>(
     };
     let exclusive = prefetch
         && guards.iter().all(|a| {
-            a.get_refcnt() == 1
+            // SAFETY: the read guard owns a live Python reference. The caller
+            // holds the GIL while checking ownership before advancing Python.
+            let refs = unsafe { pyo3::ffi::Py_REFCNT(a.as_ptr()) };
+            refs == 1
                 && a.is_exact_instance_of::<PyArray1<i64>>()
                 && a.getattr("flags")
                     .and_then(|f| f.getattr("owndata"))

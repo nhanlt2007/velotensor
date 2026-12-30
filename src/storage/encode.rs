@@ -383,3 +383,46 @@ mod simd_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[test]
+    fn randomized_roundtrips_at_block_edges() {
+        // A reproducible corpus, including partial SIMD groups and unaligned starts.
+        let mut state = 0x427c_3712_d992_1855_u64;
+        for round in 0..512 {
+            let n = [1, 63, 64, 65, 127, 128, 255, 256, 257, 513][round % 10];
+            let offset = round % 4;
+            let width = round % 65;
+            let mask = ((1u128 << width) - 1) as u64;
+            let base = state;
+            let data: Vec<i64> = (0..n + offset)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    base.wrapping_add(state & mask) as i64
+                })
+                .collect();
+            let values = &data[offset..];
+            for delta in [false, true] {
+                let mut packed = Packed {
+                    delta,
+                    input_sum: Some(0),
+                    ..Packed::default()
+                };
+                packed.extend_input(values);
+                assert!(
+                    packed.iter().eq(values.iter().copied().map(Some)),
+                    "round {round}"
+                );
+                assert_eq!(
+                    packed.totals(),
+                    (values.iter().map(|&v| i128::from(v)).sum(), n)
+                );
+            }
+        }
+    }
+}
