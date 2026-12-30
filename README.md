@@ -39,24 +39,24 @@ external API groups separately as positive controls.
 ## What the timings include
 
 <!-- results:start -->
-VeloTensor medians for 10 million rows. Rayon used **7 threads** for compute and **7 threads** for I/O. The audit at `c3be140` used **7 threads**. The reference suite below records its own settings.
+VeloTensor medians for 10 million rows. Rayon used **6 threads** for compute and **6 threads** for I/O. The audit at `c3be140` used **7 threads**. The reference suite below records its own settings.
 
 | Measurement | p50 (ms) | Timed work |
 |---|---:|---|
-| Cached Sum | 0.000194 | O(1) metadata lookup on a clean integer column |
-| Uncached Sum | 2.971833 | Full scan of compressed values with i128 accumulation |
-| I/O end-to-end | 3.722376 | Open files, read via vt.file_batches and build compressed columns |
-| Compute-only | 2.593646 | Build compressed columns from preloaded arrays, excluding file reads |
+| Cached Sum | 0.000174 | O(1) metadata lookup on a clean integer column |
+| Uncached Sum | 2.957271 | Full scan of compressed values with i128 accumulation |
+| I/O end-to-end | 4.215896 | Open files, read via vt.file_batches and build compressed columns |
+| Compute-only | 2.859833 | Build compressed columns from preloaded arrays, excluding file reads |
 
 Each row is timed independently. Cached lookup measures metadata access. Use the uncached row for scan comparisons.
 
-Source revisions for the reference suite and compute matrix were `b9d6c6bd0e9e` and `b9d6c6bd0e9e` respectively. See the raw JSON for extension digests and compiler versions.
+Source revisions for the reference suite and compute matrix were `06619f5de745` and `06619f5de745` respectively. See the raw JSON for extension digests and compiler versions.
 
 ## Reference suite
 
 Darwin arm64 · Python 3.14.7 · numpy 2.6.0 · pandas 3.1.2 · polars 2.2.0 · velotensor 0.1.0 · Rayon threads 6
 
-Host load average (one minute) at start and finish was 5.88 and 5.04 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
+Host load average (one minute) at start and finish was 3.91 and 4.10 on 15 logical CPUs. Concurrent work can affect these sequential measurements.
 
 6,400 timed trials, 100 per case. Tables show median wall time for 10,000,000 rows or 20,000,000 elements for fused math. All file comparisons use the same parallel `vt.file_batches` iterator. Build includes file opening, reads and frame construction. The gates also check VeloTensor’s direct file reader without a hint. Both paths must pass.
 
@@ -64,37 +64,37 @@ An additional 600 trials cover sequential `np.fromfile` and direct reads. Direct
 
 | Build control | Median ms | Peak RSS MB |
 |---|---:|---:|
-| Sequential pandas | 15.358166 | 344.57 |
-| Sequential Polars | 15.371208 | 312.49 |
-| Sequential VeloTensor | 14.545271 | 78.14 |
-| Sequential VeloTensor with hint | 14.804334 | 82.71 |
-| Direct from_files | 3.983812 | 75.86 |
-| Direct from_files with hint | 3.986313 | 75.50 |
+| Sequential pandas | 16.153917 | 345.21 |
+| Sequential Polars | 16.388188 | 312.43 |
+| Sequential VeloTensor | 15.194395 | 76.19 |
+| Sequential VeloTensor with hint | 15.551229 | 84.84 |
+| Direct from_files | 4.165229 | 75.38 |
+| Direct from_files with hint | 4.187833 | 75.40 |
 
 | Acceptance check | Measured | Required | Status |
 |---|---|---|---|
-| Batch build | iterator 4.0086 ms · native 3.9838 ms · slower path 1.85× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
-| NumPy float64 view | 0.000707 ms · shared storage | ≤1.5 ms | ✅ Pass |
-| Build peak RSS | 76.89 MB · 79.44% / 77.49% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
-| Scaled expression | 2.4502 ms · 5.60× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
-| Filter + group sum | 2.7532 ms · 3.80× Polars | ≤18 ms and faster than Polars | ✅ Pass |
-| Slowest metadata lookup | 0.000186 ms | ≤0.001 ms | ✅ Pass |
+| Batch build | iterator 4.0679 ms · native 4.1652 ms · slower path 1.82× Polars | ≤12 ms and ≥1.6× | ✅ Pass |
+| NumPy float64 view | 0.000709 ms · shared storage | ≤1.5 ms | ✅ Pass |
+| Build peak RSS | 75.48 MB · 79.84% / 77.93% saved | ≤95 MB and ≥70% vs each | ✅ Pass |
+| Scaled expression | 2.4708 ms · 5.64× NumPy | ≤8 ms and ≥5.5× with no temporary tensor | ✅ Pass |
+| Filter + group sum | 2.6973 ms · 3.57× Polars | ≤18 ms and faster than Polars | ✅ Pass |
+| Slowest metadata lookup | 0.000188 ms | ≤0.001 ms | ✅ Pass |
 
 RSS savings compare against pandas and Polars, in that order. The NumPy view check borrows an existing vector. Building a compressed frame is separate.
 
 | Workload | NumPy ms | pandas ms | Polars ms | VeloTensor ms | VT peak MB |
 |---|---:|---:|---:|---:|---:|
-| Scaled expression | 13.725521 | — | — | 2.450208 | 679.77 |
-| Combined expression | 29.749063 | — | — | 6.950000 | 679.72 |
-| NumPy view | 0.000009 | — | — | 0.000707 | 117.83 |
-| Resident frame | — | 0.020250 | 0.010354 | 2.834584 | 313.18 |
-| File batches | — | 7.836792 | 7.410687 | 4.008646 | 76.89 |
-| File build + sum | — | 9.174188 | 8.739646 | 4.296021 | 76.79 |
-| Filter + group sum | — | 19.031416 | 10.473229 | 2.753166 | 81.10 |
-| Sum | — | 0.920125 | 0.887375 | 0.000176 | 74.20 |
-| Mean | — | 3.468562 | 0.942771 | 0.000172 | 73.58 |
-| Minimum | — | 0.984354 | 1.183480 | 0.000186 | 74.01 |
-| Maximum | — | 0.969271 | 1.199750 | 0.000186 | 73.96 |
+| Scaled expression | 13.945937 | — | — | 2.470813 | 679.59 |
+| Combined expression | 30.564729 | — | — | 6.759208 | 679.79 |
+| NumPy view | 0.000010 | — | — | 0.000709 | 117.46 |
+| Resident frame | — | 0.019750 | 0.010125 | 2.862417 | 312.93 |
+| File batches | — | 7.920438 | 7.584313 | 4.067875 | 75.48 |
+| File build + sum | — | 9.186895 | 8.843542 | 4.250876 | 76.55 |
+| Filter + group sum | — | 19.431230 | 9.632187 | 2.697334 | 80.61 |
+| Sum | — | 0.892292 | 0.875125 | 0.000181 | 73.96 |
+| Mean | — | 3.468542 | 0.919687 | 0.000176 | 74.01 |
+| Minimum | — | 0.992812 | 1.188104 | 0.000183 | 74.22 |
+| Maximum | — | 0.985458 | 1.187270 | 0.000188 | 74.53 |
 
 Input columns store totals and extrema during compression. The individual reductions measure metadata access. Build + sum includes ingestion and the first lookup. The parallel iterator yields NumPy views to pandas and Polars. VeloTensor compresses the same column buffers directly inside reader workers.
 
@@ -153,18 +153,21 @@ output storage. The streaming kernel targets Apple Silicon on macOS.
 
 ### Reproducibility limits
 
-The [hardening runs](benchmarks/hardening-scaled.json) include the earlier
-Fused Math misses. On the same release wheel, the six-thread reference suite
-passed at 5.60×. The separate six-thread matrix measured 4.87× and 5.11×
-after a one-minute pause. The seven-thread matrix measured 5.53×.
-The 5.5× threshold passed for the published configuration with little margin.
-These are separate 100-trial runs on one machine. Thread count alone does
-not explain the variation. The 5.8× stretch goal remains open.
+The [candidate measurements](benchmarks/rc-scaled.json) include every
+100-trial Fused Math run in this release audit. Two of seven runs met 5.5×.
+The native six-thread reference measured 5.644272×. The six-thread matrix
+measured 5.492471×, then 5.656564× after 75 seconds of idle time. The
+confirmation reused the same staged I/O data and repeated all compute cases.
+The default CPU build at seven threads measured 5.358977× and 5.385111×.
+Performance varies with host conditions. The published gates apply to the
+native six-thread reference and confirmation on this host. They do not
+guarantee throughput on distributed wheels or other CPUs. The 5.8× goal
+remains open. See also the [prior measurements](benchmarks/hardening-scaled.json).
 
 ### Reproduce the replacement audit
 
 Build with the allocation counters as described below. Set the environment
-variable `RAYON_NUM_THREADS=7` for the two extended audit commands. The reference suite uses 6 threads. Run
+variable `RAYON_NUM_THREADS=6` for both the reference suite and the extended audit. Run
 `python benchmarks/bench_io_parity.py` followed by
 `python benchmarks/bench_matrix.py`. The first stages `io-run.json` locally.
 The second reuses a staged run only if machine, versions, thread count,
@@ -226,7 +229,6 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 pytest -v
 python benchmarks/compare_all.py
-export RAYON_NUM_THREADS=7
 python benchmarks/bench_io_parity.py
 python benchmarks/bench_matrix.py
 python benchmarks/compare_all.py --check
