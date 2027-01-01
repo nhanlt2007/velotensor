@@ -11,10 +11,20 @@ from verification import require, verify_build, verify_row
 
 ENGINES = ("numpy", "velotensor")
 ROUNDS = 4
+SPEEDUP = 5.8
+MAX_MS = 8.0
 
 
 def order(i):
     return list(ENGINES if i % 2 == 0 else reversed(ENGINES))
+
+
+def budget(elements, numpy_ms, vt_ms):
+    """Return the signed excess in us and logical GB/s, independent of cache hits."""
+    # Three f64 inputs and one f64 output. Excludes allocator and cache traffic.
+    mb = elements * 4 * 8 / 1e6
+    deadline = min(MAX_MS, numpy_ms / SPEEDUP)
+    return (vt_ms - deadline) * 1000, mb / vt_ms, mb / deadline
 
 
 def verify(report):
@@ -33,9 +43,12 @@ def verify(report):
             seen.add(samples)
         vt = cases["velotensor"]
         ratio = cases["numpy"]["speedup_x"]
-        ok = ratio >= 5.8 and vt["p50_ms"] <= 8 and vt["temporary_array_bytes"] == 0
+        gap, rate, needed = budget(report["elements"], cases["numpy"]["p50_ms"], vt["p50_ms"])
+        ok = (ratio >= SPEEDUP and vt["p50_ms"] <= MAX_MS
+              and vt["temporary_array_bytes"] == 0)
         print(f'{i+1} NumPy={cases["numpy"]["p50_ms"]:.6f} ms '
               f'VT={vt["p50_ms"]:.6f} ms p95={vt["p95_ms"]:.6f} ms '
+              f'gap={gap:+.3f} us logical={rate:.3f} GB/s required={needed:.3f} GB/s '
               f'{ratio:.6f}x {"PASS" if ok else "MISS"}', flush=True)
         passed &= ok
     return passed

@@ -137,3 +137,15 @@ def test_stability_requires_every_pair_and_recomputes_statistics():
     rows[0]["cases"]["numpy"]["speedup_x"] *= 2
     with pytest.raises(ValueError, match="scaled/numpy"):
         stability.verify(report)
+
+
+@pytest.mark.parametrize("numpy_ms,vt_ms,gap_us,actual,required", [
+    (14.5, 2.5, 0, 256, 256),
+    (11.6, 2.5, 500, 256, 320),
+    (14.5, 2, -500, 320, 256),
+    (58, 10, 2000, 64, 80),
+])
+def test_fused_budget_includes_speedup_and_absolute_deadline(
+        numpy_ms, vt_ms, gap_us, actual, required):
+    assert stability.budget(20_000_000, numpy_ms, vt_ms) == pytest.approx(
+        (gap_us, actual, required))

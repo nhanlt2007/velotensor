@@ -278,36 +278,36 @@ impl<'a> Kernel<'a> {
                 let (tiles, tail) = out[head..].as_chunks_mut::<32>();
                 let base = head + tiles.len() * 32;
                 let scale = *scale;
-                // Split the stream into 128 KiB output groups. Limit each
-                // Rayon job to 4 groups so another worker can take a
-                // delayed chunk without splitting a cache line.
-                const GROUP: usize = 512;
+                // One hint per 8 KiB input block. Keep the same upper
+                // bound of 512 KiB of output per Rayon job.
+                const TILES: usize = 32;
                 tiles
-                    .par_chunks_mut(GROUP)
-                    .with_max_len(4)
+                    .par_chunks_mut(TILES)
+                    .with_max_len(64)
                     .enumerate()
-                    .for_each(|(j, group)| {
-                        let first = head + j * GROUP * 32;
-                        for (k, tile) in group.iter_mut().enumerate() {
-                            let i = first + k * 32;
-                            // SAFETY: all inputs have the output length. Each
-                            // tile owns two disjoint 16-element cache lines. The
-                            // hint is bounded even in the final partial group.
+                    .for_each(|(chunk, block)| {
+                        let start = head + chunk * TILES * 32;
+                        const AHEAD: usize = 256;
+                        if start + AHEAD < self.n {
+                            // SAFETY: all three inputs have self.n elements,
+                            // including when the last block is short.
                             unsafe {
-                                // Every 8 KiB per input, request the three lines
-                                // 2 KiB ahead in L2. No extra input reads on tails.
-                                const AHEAD: usize = 256;
-                                if k % 32 == 0 && i + AHEAD < self.n {
-                                    std::arch::asm!(
-                                        "prfm pldl2keep, [{x}]",
-                                        "prfm pldl2keep, [{y}]",
-                                        "prfm pldl2keep, [{z}]",
-                                        x = in(reg) x.as_ptr().add(i + AHEAD),
-                                        y = in(reg) y.as_ptr().add(i + AHEAD),
-                                        z = in(reg) z.as_ptr().add(i + AHEAD),
-                                        options(nostack, readonly, preserves_flags)
-                                    );
-                                }
+                                std::arch::asm!(
+                                    "prfm pldl2keep, [{x}]",
+                                    "prfm pldl2keep, [{y}]",
+                                    "prfm pldl2keep, [{z}]",
+                                    x = in(reg) x.as_ptr().add(start + AHEAD),
+                                    y = in(reg) y.as_ptr().add(start + AHEAD),
+                                    z = in(reg) z.as_ptr().add(start + AHEAD),
+                                    options(nostack, readonly, preserves_flags)
+                                );
+                            }
+                        }
+                        for (k, tile) in block.iter_mut().enumerate() {
+                            let i = start + k * 32;
+                            // SAFETY: each tile owns 32 outputs. Equal-length
+                            // inputs supply 16 readable values at both offsets.
+                            unsafe {
                                 for at in [0, 16] {
                                     stream_line(
                                         x.as_ptr().add(i + at),
