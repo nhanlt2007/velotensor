@@ -154,9 +154,8 @@ def gates(s, iterator):
     ]
 
 
-def render(check, data=None):
-    if data is None:
-        data = json.loads(RAW.read_text(encoding="utf-8"))
+def verify_snapshot(data):
+    """Check a full set of recorded trials without publishing or modifying it."""
     verify_extended(data)
     iterator = data["controls"]
     if set(iterator) != {"known", "unknown", "native", "native_hint", "pandas", "polars"}:
@@ -181,6 +180,15 @@ def render(check, data=None):
                 for row in tasks.values() for rec in row.values())
     if count != 6400:
         raise ValueError("incomplete audit")
+    return count, verdict
+
+
+def render(check, data=None):
+    if data is None:
+        data = json.loads(RAW.read_text(encoding="utf-8"))
+    count, verdict = verify_snapshot(data)
+    iterator = data["controls"]
+    suites, meta = data["suites"], data["meta"]
     platform_line = (f"{meta['system']} {meta['arch']} · Python {meta['python']} · "
                      + " · ".join(f"{k} {v}" for k, v in meta["versions"].items())
                      + f" · Rayon threads {meta['threads']}")
@@ -232,6 +240,9 @@ def render(check, data=None):
              "VeloTensor is an **Audit-First SIMD Compute Kernel** for selected workloads "
              "alongside NumPy, pandas and Polars. See [What Is Core vs. Delegated]"
              "(../README.md#what-is-core-vs-delegated) and the [dispatch audit](#replacement_readiness).",
+             "", "These tables describe the snapshot in [trials.json](trials.json). "
+             "See [Fused Math stability](../README.md#fused-math-stability) for subsequent "
+             "runs, including missed VIP checks and the rejected kernel experiment.",
              "", *scope, "## Reference suite", "", *common, "[Raw measurements](trials.json) · "
              "[Runner](compare_all.py) · [Project](../README.md)", ""]
     for suite, title in (("tensor", "Fused expressions"), ("borrow", "NumPy view"),

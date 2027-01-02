@@ -38,10 +38,32 @@ external API groups separately as positive controls.
 
 ## Fused Math stability
 
-The [six-thread audit](benchmarks/trials.json) on Apple M5 Pro passed
-**6/6 VIP checks** in the reference and matrix suites and **9/10 extended
-checks**. Fused Math reached 5.640× NumPy in the reference suite and
-5.632× in the matrix. **Stable 5.8× remains open.**
+**The 5.8× target remains open.** The last two full runs of the retained
+kernel missed at least one VIP check. The [historical baseline](benchmarks/trials.json)
+below passed 6/6 VIP checks in both suites and 9/10 extended checks.
+The baseline and both retained-kernel runs used the same native extension digest and six Rayon threads.
+
+| Apple M5 Pro run | Reference VIP | Matrix VIP | Extended | Fused vs NumPy, reference / matrix | Stability |
+|---|---:|---:|---:|---:|---:|
+| [Experimental block loop](benchmarks/fused-block-experiment.json) | 6/6 | 6/6 | 9/10 | 5.54× / 5.71× | [0/4](benchmarks/fused-block-stability.json) |
+| [Retained kernel](benchmarks/fused-recheck.json) | 5/6 | 6/6 | 9/10 | 5.62× / 5.62× | [0/4](benchmarks/fused-recheck-stability.json) |
+| [Confirmation](benchmarks/fused-confirmation.json) | 5/6 | 4/6 | 6/10 | 4.44× / 4.67× | [0/4](benchmarks/fused-confirmation-stability.json) |
+
+The experimental loop moved prefetch checks out of the inner tile loop.
+In [16 alternating wheel pairs](benchmarks/fused-block-ab.json) it won
+8 pairs at p50 and 7 at p95. The median of process medians rose from
+2.484 to 2.532 ms, so the original scheduling remains in use. The first
+recheck missed the relative ingestion target in the reference suite.
+The confirmation missed fused speedup in both suites and ingestion in
+the matrix. Host load varied between runs.
+
+The stability command reports a signed latency gap in microseconds.
+Positive values exceed the tighter of 8 ms and NumPy p50 divided by 5.8.
+Logical throughput counts three float64 reads and one write per element
+(640 MB total). It includes bytes served from cache and cannot measure
+physical DRAM bandwidth.
+
+### Previous measurements
 
 For large contiguous inputs on macOS arm64 the kernel issues bounded L2
 prefetch hints for all three streams, 2 KiB ahead every 8 KiB. Rayon splits

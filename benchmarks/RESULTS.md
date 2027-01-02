@@ -2,6 +2,8 @@
 
 VeloTensor is an **Audit-First SIMD Compute Kernel** for selected workloads alongside NumPy, pandas and Polars. See [What Is Core vs. Delegated](../README.md#what-is-core-vs-delegated) and the [dispatch audit](#replacement_readiness).
 
+These tables describe the snapshot in [trials.json](trials.json). See [Fused Math stability](../README.md#fused-math-stability) for subsequent runs, including missed VIP checks and the rejected kernel experiment.
+
 VeloTensor medians for 10 million rows. Rayon used **6 threads** for compute and **6 threads** for I/O. The audit at `c3be140` used **7 threads**. The reference suite below records its own settings.
 
 | Measurement | p50 (ms) | Timed work |

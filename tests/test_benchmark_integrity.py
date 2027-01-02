@@ -149,3 +149,19 @@ def test_fused_budget_includes_speedup_and_absolute_deadline(
         numpy_ms, vt_ms, gap_us, actual, required):
     assert stability.budget(20_000_000, numpy_ms, vt_ms) == pytest.approx(
         (gap_us, actual, required))
+
+
+@pytest.mark.parametrize("suite,pairs", [
+    ("fused-block-experiment", "fused-block-stability"),
+    ("fused-recheck", "fused-recheck-stability"),
+    ("fused-confirmation", "fused-confirmation-stability"),
+])
+def test_archived_fused_evidence(suite, pairs):
+    def read(name):
+        return json.loads((ROOT / "benchmarks" / (name + ".json")).read_text(encoding="utf-8"))
+
+    data, report = read(suite), read(pairs)
+    compare_all.verify_snapshot(data)
+    assert report["meta"]["build"] == data["meta"]["build"] == data["matrix"]["meta"]["build"]
+    # Preserve misses as valid evidence. Malformed or duplicate timings raise.
+    stability.verify(report)
